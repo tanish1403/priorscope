@@ -1,0 +1,36 @@
+{
+  "description": "Small self-built benchmark. 'known' cases: a well-known paper's core idea, described the way it could have been written BEFORE publication, without its title or name. The tool should surface the paper and flag it. 'control' cases: ideas that combine unrelated fields in ways unlikely to have a close prior paper (we cannot prove none exists, so a flag on a control is reported as 'flagged', not as an error).",
+  "caveats": [
+    "Famous papers are easy for language models because they memorised them; recall here is optimistic for obscure work.",
+    "arXiv IDs were written from memory: the harness also matches on normalised title. Check mismatches by hand.",
+    "A few dozen cases cannot estimate rates precisely. Treat results as a sanity check, not a leaderboard."
+  ],
+  "cases": [
+    {"id": "attention", "type": "known", "title": "Attention Is All You Need", "arxiv": "1706.03762",
+     "idea": "A sequence-to-sequence model for machine translation that uses only attention mechanisms, with no recurrent or convolutional layers, so training can be parallelised across sequence positions."},
+    {"id": "resnet", "type": "known", "title": "Deep Residual Learning for Image Recognition", "arxiv": "1512.03385",
+     "idea": "Make very deep convolutional networks trainable by adding identity shortcut connections so each block learns a residual function instead of a full mapping, for image classification."},
+    {"id": "gan", "type": "known", "title": "Generative Adversarial Networks", "arxiv": "1406.2661",
+     "idea": "Train a generative model by pitting it against a discriminator network in a minimax game, where the generator tries to produce samples the discriminator cannot tell from real data."},
+    {"id": "adam", "type": "known", "title": "Adam: A Method for Stochastic Optimization", "arxiv": "1412.6980",
+     "idea": "A first-order stochastic optimiser that keeps running estimates of the first and second moments of the gradients and uses bias-corrected adaptive step sizes for each parameter."},
+    {"id": "bert", "type": "known", "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding", "arxiv": "1810.04805",
+     "idea": "Pre-train a deep bidirectional transformer language model by masking random input tokens and predicting them, then fine-tune the same model on many downstream language tasks."},
+    {"id": "batchnorm", "type": "known", "title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift", "arxiv": "1502.03167",
+     "idea": "Normalise the inputs of each layer over the mini-batch during training to reduce internal covariate shift, allowing higher learning rates and faster convergence of deep networks."},
+    {"id": "vit", "type": "known", "title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale", "arxiv": "2010.11929",
+     "idea": "Classify images by splitting them into fixed-size patches, treating each patch as a token, and feeding the sequence to a standard transformer encoder without convolutions."},
+    {"id": "unet", "type": "known", "title": "U-Net: Convolutional Networks for Biomedical Image Segmentation", "arxiv": "1505.04597",
+     "idea": "A convolutional encoder-decoder with skip connections between matching resolution levels for pixel-wise segmentation of biomedical microscopy images from very few training examples."},
+    {"id": "yolo", "type": "known", "title": "You Only Look Once: Unified, Real-Time Object Detection", "arxiv": "1506.02640",
+     "idea": "Frame object detection as a single regression problem from image pixels directly to bounding boxes and class probabilities, in one network pass, for real-time speed."},
+    {"id": "monodepth", "type": "known", "title": "Unsupervised Monocular Depth Estimation with Left-Right Consistency", "arxiv": "1609.03677",
+     "idea": "Train a network to predict depth from a single image without ground-truth depth, using stereo image pairs and a loss that enforces consistency between left and right disparity maps."},
+    {"id": "control-1", "type": "control", "title": "", "arxiv": "",
+     "idea": "Use the sonority hierarchy of Georgian consonant clusters to schedule learning-rate warm-up lengths in transformer training for protein folding prediction."},
+    {"id": "control-2", "type": "control", "title": "", "arxiv": "",
+     "idea": "Predict the ripeness of mangoes from the acoustic echo of a tapped smartphone case using a graph neural network over the echo spectrogram, trained on orchards in one district only."},
+    {"id": "control-3", "type": "control", "title": "", "arxiv": "",
+     "idea": "Regularise a convolutional crack detector for medieval manuscript parchment with a penalty derived from the wingbeat frequency distribution of local bat species."}
+  ]
+}

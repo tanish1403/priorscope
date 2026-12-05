@@ -1,0 +1,6 @@
+- Use the shared access check on every project route and add a cross-user test.
+- Run generated code only in the sandbox.
+- Update `CHANGELOG.md` and the docs with each change.
+- Use `pathlib`, argument-list subprocesses, and LF line endings.
+- Run backend tests with `make test`; sandbox tests skip without the sandbox.
+- Run backend tests with `make test`, which sets `PYTHONPATH=backend`.

@@ -32,6 +32,9 @@ export async function api<T = any>(method: string, url: string, body?: unknown):
       else if (d && typeof d === 'object' && !Array.isArray(d)) { msg = d.message || msg; advice = d.advice || [] }
       else if (Array.isArray(d)) msg = d.map((e: any) => e.msg).join('; ')
     } catch { /* not JSON */ }
+    // 405 on an API path means the server has no such route: it is older than this page.
+    if (res.status === 405 && url.startsWith('/api/'))
+      msg = 'The Priorscope server that is running is older than this page. Stop it, start it again with “priorscope serve”, then reload this page.'
     throw new ApiError(res.status, msg, advice)
   }
   const ct = res.headers.get('content-type') || ''

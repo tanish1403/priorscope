@@ -162,6 +162,56 @@ def test_unreadable_files_have_clear_messages(name, data, msg):
         ingest.read_file(name, data)
 
 
+def test_windows_1252_csv_from_excel_is_not_garbled():
+    d = ingest.read_file("excel.csv", "Model;Größe\nOurs – v2;0.86\n".encode("cp1252"))
+    assert d.tables[0].rows == [["Model", "Größe"], ["Ours – v2", "0.86"]]
+    assert ingest.read_file("u16.csv", "a,b\n1,2\n".encode("utf-16")).tables[0].rows[1] == ["1", "2"]
+
+
+@pytest.mark.parametrize("name,data", [("empty.txt", b""), ("blank.py", b"\n\n"), ("blank.md", b"  \n")])
+def test_empty_files_say_so(name, data):
+    with pytest.raises(ingest.IngestError, match="empty|nothing readable"):
+        ingest.read_file(name, data)
+
+
+def test_latex_preamble_and_title():
+    tex = rb"""\documentclass{article}\usepackage{amsmath}
+\title{Radar Guided \\ Depth in Rain}
+\begin{document}\maketitle
+\section{Introduction}
+We fuse \textbf{radar} and camera for depth~\cite{x}. % a comment
+\section{Results}
+Our AbsRel is 0.112 and RMSE 4.1.
+\end{document}"""
+    d = ingest.read_file("p.tex", tex)
+    assert "usepackage" not in d.idea + d.data and "comment" not in d.idea and "\\" not in d.idea
+    assert "We fuse radar and camera for depth." in d.idea and "AbsRel is 0.112" in d.data
+    assert ingest.combine([d]).title == "Radar Guided Depth in Rain"
+
+
+def test_title_skips_arxiv_stamp_and_emails():
+    d = ingest.read_file("p.md", b"arXiv:2301.01234v2 [cs.CV] 3 Jan 2023\nRadar-Guided Depth in Rain\n"
+                                 b"Jane Doe, jane@x.org\n# Abstract\nWe propose radar guided depth.\n")
+    assert ingest.combine([d]).title == "Radar-Guided Depth in Rain"
+
+
+def test_docx_content_controls_and_text_boxes():
+    body = (f'<w:sdt><w:sdtContent><w:p><w:r><w:t>Inside a content control about radar depth.</w:t></w:r></w:p>'
+            f'</w:sdtContent></w:sdt>'
+            f'<w:p><w:r><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+            f'<mc:Choice><w:t>Box text once.</w:t></mc:Choice><mc:Fallback><w:t>Box text once.</w:t></mc:Fallback>'
+            f'</mc:AlternateContent></w:r></w:p>')
+    d = ingest.read_file("d.docx", _zip({"word/document.xml": f"<w:document {W}><w:body>{body}</w:body></w:document>"}))
+    assert "Inside a content control" in d.idea and d.idea.count("Box text once.") == 1
+
+
+def test_old_notebook_format():
+    nb = {"worksheets": [{"cells": [{"cell_type": "code", "input": ["import torch\n"], "outputs": []}]}]}
+    d = ingest.read_file("old.ipynb", json.dumps(nb).encode())
+    assert "deep learning (PyTorch)" in d.concepts
+    assert ingest.combine([d]).title == "old"
+
+
 def test_zip_bomb_part_is_refused(monkeypatch):
     monkeypatch.setattr(ingest, "MAX_MEMBER_BYTES", 100)
     with pytest.raises(ingest.IngestError, match="too large"):

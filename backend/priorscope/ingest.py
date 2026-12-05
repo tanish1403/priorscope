@@ -69,6 +69,7 @@ class Doc:
     concepts: list[str] = field(default_factory=list)   # libraries and techniques seen in code
     warnings: list[str] = field(default_factory=list)
     chars: int = 0
+    title: str = ""                        # when the file states one (LaTeX \title)
 
 
 def _cell(c: str) -> str:
@@ -160,16 +161,33 @@ def _local(tag: str) -> str:
 
 
 def _text_of(el, tag_t: str = "t") -> str:
-    out = []
-    for n in el.iter():
+    out: list[str] = []
+
+    def walk(n):
         t = _local(n.tag)
+        if t in ("Fallback", "rPh"):          # a second copy of a text box; phonetic hints in Excel
+            return
         if t == tag_t and n.text:
             out.append(n.text)
         elif t == "tab":
             out.append("\t")
         elif t in ("br", "cr"):
             out.append("\n")
+        for c in n:
+            walk(c)
+    walk(el)
     return "".join(out)
+
+
+def _blocks(body):
+    """Paragraphs and tables of a Word body, looking inside content controls (w:sdt)."""
+    for el in body:
+        if _local(el.tag) == "sdt":
+            for c in el:
+                if _local(c.tag) == "sdtContent":
+                    yield from _blocks(c)
+        else:
+            yield el
 
 
 # ------------------------------------------------------------------ readers
@@ -199,7 +217,7 @@ def read_docx(data: bytes, name: str) -> Doc:
     body = next((c for c in root if _local(c.tag) == "body"), root)
     lines: list[str] = []
     tables: list[Table] = []
-    for el in body:
+    for el in _blocks(body):
         t = _local(el.tag)
         if t == "p":
             style = next((s.get(next(iter(s.attrib), "")) for s in el.iter() if _local(s.tag) == "pStyle"), "") or ""
@@ -324,22 +342,53 @@ def read_csv(data: bytes, name: str) -> Doc:
 
 def read_text(data: bytes, name: str) -> Doc:
     text = _decode(data)
+    title = ""
     if name.lower().endswith(".tex"):
-        text = re.sub(r"(?m)^\s*\\(section|subsection)\*?\{([^}]*)\}", r"\2", text)
-        text = re.sub(r"\\(cite|ref|label)\{[^}]*\}", "", text)
-        text = re.sub(r"(?m)^\s*%.*$", "", text)
-    doc = Doc(name, "text", chars=len(text))
+        text, title = _clean_tex(text)
+    if not text.strip():
+        raise IngestError("This file is empty.")
+    doc = Doc(name, "text", chars=len(text), title=title)
     doc.idea, doc.data = split_prose(text)
     return doc
 
 
 def _decode(data: bytes) -> str:
-    for enc in ("utf-8-sig", "utf-16"):
+    """UTF-8 (with or without BOM), UTF-16 only when its BOM says so, else Windows-1252 (Excel's CSV export)."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         try:
-            return data.decode(enc)
+            return data.decode("utf-16")
         except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
+            pass
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("cp1252")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+def _clean_tex(text: str) -> tuple[str, str]:
+    """LaTeX source to plain prose: (text, title). Section headings stay as lines of their own."""
+    m = re.search(r"\\title\s*(?:\[[^\]]*\])?\s*\{((?:[^{}]|\{[^{}]*\})*)\}", text)
+    title = ""
+    if m:
+        title = re.sub(r"\\\\|\\[a-zA-Z]+\*?|[{}]", " ", m.group(1))
+        title = re.sub(r"\s+", " ", title).strip()
+    text = re.sub(r"(?m)(?<!\\)%.*$", "", text)                          # comments
+    if r"\begin{document}" in text:
+        text = text.split(r"\begin{document}", 1)[1]                    # drop the preamble
+    text = text.split(r"\end{document}", 1)[0]
+    text = re.sub(r"(?m)^\s*\\(?:sub)*section\*?\{([^}]*)\}", r"\1", text)
+    text = re.sub(r"\\(?:title|author|date|thanks|footnote)\s*(?:\[[^\]]*\])?\{(?:[^{}]|\{[^{}]*\})*\}", "", text)
+    text = re.sub(r"\\(?:cite[tp]?|ref|eqref|label|autoref|[cC]ref)\*?(?:\[[^\]]*\])?\{[^}]*\}", "", text)
+    text = re.sub(r"\\(?:textbf|textit|emph|texttt|underline)\{([^}]*)\}", r"\1", text)
+    text = re.sub(r"\\(?:begin|end)\{[^}]*\}(?:\[[^\]]*\])?|\\(?:maketitle|centering|hline|toprule|midrule|bottomrule|item)\b",
+                  "", text)
+    text = text.replace("\\\\", "\n").replace("&", " | ").replace("~", " ")
+    text = re.sub(r" +([.,;:])", r"\1", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip(), title
 
 
 # ------------------------------------------------------------------ code
@@ -470,7 +519,7 @@ def read_notebook(data: bytes, name: str) -> Doc:
         raise IngestError("This is not a readable Jupyter notebook.") from None
     prose, code, outputs = [], [], []
     for c in cells[:500]:
-        src = c.get("source", "")
+        src = c.get("source", c.get("input", ""))          # nbformat 4, or 3
         src = "".join(src) if isinstance(src, list) else str(src)
         if c.get("cell_type") == "markdown":
             prose.append(re.sub(r"!\[[^\]]*\]\([^)]*\)", "", src).strip())
@@ -515,6 +564,8 @@ def read_file(name: str, data: bytes) -> Doc:
         doc = reader(data, name)
     except IngestError as e:
         raise IngestError(f"{name}: {e}") from None
+    if not (doc.idea.strip() or doc.data.strip() or any(t.markdown() for t in doc.tables) or doc.concepts):
+        raise IngestError(f"{name}: nothing readable was found in this file.")
     return doc
 
 
@@ -557,10 +608,18 @@ def _fit(s: str, n: int) -> str:
     return s[:cut if cut > n * 0.7 else n].rstrip() + "\n[…shortened]"
 
 
+# Lines at the top of papers that are not the title: arXiv stamps, DOIs, links, e-mail, dates, journal lines.
+_NOT_TITLE = re.compile(r"arxiv:|doi[:.]|https?://|www\.|@|\\[a-zA-Z]|^\d|preprint|proceedings|conference|journal|"
+                        r"copyright|licen[cs]e|vol\.|pp\.|issn|submitted|accepted|published", re.I)
+
+
 def _title(docs: list[Doc], idea: str) -> str:
+    for d in docs:
+        if d.title:
+            return d.title[:200]
     for line in idea.splitlines():
         s = re.sub(r"^Slide \d+:\s*", "", line.strip(" #[]-•*	"))
-        if 12 <= len(s) <= 120 and not _HEAD.match(s) and not s.lower().startswith(("slide", "what the code")) \
-                and not any(s == d.name for d in docs):
+        if 12 <= len(s) <= 120 and not _HEAD.match(s) and not s.lower().startswith(("slide", "what the code", "techniques used")) \
+                and not _NOT_TITLE.search(s) and not any(s == d.name for d in docs):
             return s.rstrip(".:")
     return PurePosixPath(docs[0].name).stem.replace("_", " ").replace("-", " ").strip() if docs else ""

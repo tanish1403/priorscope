@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { del, fmtDate, get, post, useLoad, usePoll } from '../api'
 import { Badge, Confirm, Err, Loading, Note, VERDICT_KIND, VERDICT_TITLE, useAction } from '../ui'
+import { Dropzone, Material, MaterialReview } from '../Material'
 
 /* Research advice built on a finished report, and the review of the researcher's own results.
    Model text is always labelled; numbers, quotes and paper references were checked by the server. */
@@ -283,10 +284,12 @@ function Trend({ entries }: { entries: any[] }) {
   )
 }
 
-export function ResultsPanel({ pid, iid }: { pid: string; iid: string }) {
+export function ResultsPanel({ pid, iid, prefill = '' }: { pid: string; iid: string; prefill?: string }) {
   const base = `/api/projects/${pid}/ideas/${iid}/results`
   const { data, error, loading, reload } = useLoad(() => get(base), [pid, iid])
   const [title, setTitle] = useState(''), [text, setText] = useState('')
+  const [mat, setMat] = useState<Material | null>(null)
+  useEffect(() => { if (prefill) { setText(prefill); setTitle((t) => t || 'From uploaded files') } }, [prefill])
   const a = useAction()
   const entries = data?.entries || []
   return (
@@ -299,6 +302,9 @@ export function ResultsPanel({ pid, iid }: { pid: string; iid: string }) {
         const n = await post(base, { title, text }); setTitle(''); setText(''); reload()
         await post(`${base}/${n.id}/review`); reload()
       }) }}>
+        {!mat && <Dropzone compact onRead={setMat} label="Fill from a file" hint="Excel or CSV sheets, a notebook with its outputs, or a paper or report with a results section. Tables and numbers are read by code." />}
+        {mat && <MaterialReview m={mat} want="data" applyLabel="Put this in Results" onDiscard={() => setMat(null)}
+          onApply={(x) => { setText(text.trim() ? `${text.trim()}\n\n${x.results}` : x.results); if (!title) setTitle(mat.files.map((f) => f.name).join(', ').slice(0, 200)); setMat(null) }} />}
         <label htmlFor="rtitle">Name (optional)</label>
         <input id="rtitle" type="text" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder="For example: first run on nuScenes" />
         <label htmlFor="rtext">Results</label>

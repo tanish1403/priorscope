@@ -1,6 +1,6 @@
 # Priorscope
 
-Check whether a research idea is already published. Paste an idea (or a draft PDF), and Priorscope searches free paper sources, has *your* model judge the closest papers, and shows the evidence: the papers, the exact quotes, and a confidence level. Every quote is checked against the stored paper text, and every number is computed by code, not by the model.
+Check whether a research idea is already published. Paste an idea, or drop in your paper, draft, slides, code, notebook or results sheet, and Priorscope searches free paper sources, has *your* model judge the closest papers, and shows the evidence: the papers, the exact quotes, and a confidence level. Every quote is checked against the stored paper text, and every number is computed by code, not by the model.
 
 **Priorscope never claims to prove novelty.** "No anticipating evidence found" means exactly that, for the papers it judged on the day it searched.
 

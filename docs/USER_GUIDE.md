@@ -16,19 +16,55 @@ On the Desk, **Ctrl + Enter** (Cmd + Enter on a Mac) starts a check from the ide
 
 ## Check an idea
 
-1. **Projects → New project**, open it, and add an **Idea**: paste text, or upload a draft PDF (text is extracted locally).
+1. **Projects → New project**, open it, and add an **Idea**: paste text, or start from files (see [Start from files](#start-from-files)).
 2. **Extract claims.** The model splits the idea into short claims (problem, method, setting, contribution). Edit, delete or add claims; a check is only as good as these.
 3. **Estimate** shows roughly how many papers, how many model calls and how long, before you spend anything.
 4. **Run check.** It writes search queries, searches your enabled sources (rate-limited, cached 7 days), removes duplicates, ranks papers, follows the references and citations of the 3 closest papers on Semantic Scholar (adds up to 60 papers that keyword search can miss; untick **Also follow references and citations** to skip it, see [Sources](SOURCES.md#citation-expansion-semantic-scholar-graph-api)), ranks again, optionally fetches arXiv full text for the top few, and has the model judge each paper against each claim.
 5. **Read the report.**
+   - The report has five tabs: **Evidence map**, **Papers**, **Claims × papers**, **Next steps** and **How it was searched**. Each tab has its own link (for example `#papers`), and the arrow keys move between tabs. Pick a claim card above the tabs to focus every tab on that claim.
+   - *Evidence map*: your idea is in the centre and each judged paper is a dot. A closer dot means a more relevant paper. The shape and colour show the paper's strongest verified label (filled = anticipates, half-filled = partial, ring = related, small dot = unrelated). Bigger dots have more citations, and a dashed ring means the paper was found by following citations. Select a dot, or use the arrow keys, to read that paper's quotes next to the map.
+   - *Papers*: search, filter by label, show only papers read in full or found via citations, and sort by evidence, relevance, year or citations.
+   - *Claims × papers*: a heat grid. Point at a cell to light up its row and column, and select it to open that paper's evidence.
    - *Verdict* is one of: no anticipating evidence found, partial overlap found, parts appear already published, largely already published, or inconclusive. It is a computed summary, never a statement that the idea is novel.
    - *Confidence* (low, medium, high) says how far to trust it, with reasons (few papers, abstracts only, a source failed, quotes dropped).
    - *Closest papers* show the label, the quote, and where it came from. Only quotes that matched the stored text are shown; the count of dropped quotes is displayed.
    - *What was searched* lists the queries, which sources answered, and how many papers came from citation expansion and how many of those were judged.
    - *Reproducibility record*: model, prompts hash, sources, settings. (including the citation-expansion settings and counts).
-6. Below the papers, three tools build on the report (see [Research help](#research-help)): **Better directions**, **Benchmarks these papers report**, and **Related-work draft**. **Download** (next to the report title) gives PDF, Markdown or BibTeX. The PDF uses built-in fonts, so non-Western characters show as `?`.
+6. In the **Next steps** tab, three tools build on the report (see [Research help](#research-help)): **Better directions**, **Benchmarks these papers report**, and **Related-work draft**. **Download** (next to the report title) gives PDF, Markdown or BibTeX. The PDF uses built-in fonts, so non-Western characters show as `?`.
 7. Edit the idea (this saves a new version) and check again to see the **timeline** of versions and verdicts.
 8. **Compare versions** (on the idea page, once there are two or more versions) shows a word-level diff, which claims were added or removed, and the overlap each version had when last checked. Added text is underlined, removed text is struck through, and both are labelled for screen readers.
+
+### Start from files
+
+Instead of typing, you can drop files on the Desk, on **New idea**, on an idea's page, or on **Your results**. You can drop up to 8 files at once, 15 MB each:
+
+| File | What is read |
+|---|---|
+| PDF, Word (`.docx`), Markdown, LaTeX, text | Sections are recognised by their headings. Abstract, introduction and method go to the **idea**. Experiments, results, evaluation and ablation go to **results data**, along with any line that looks like a measurement. References and acknowledgements are dropped. |
+| PowerPoint (`.pptx`) | Slide text. Slides with a results-style title, and tables, go to results data. |
+| Excel (`.xlsx`), CSV, TSV | Every sheet becomes a table in results data (up to 200 rows and 30 columns per sheet). |
+| Python (`.py`) | The concept, from docstrings, comments, class and function names, settings (UPPER_CASE constants and `argparse` options) and the libraries imported. For example, `torch` means deep learning in PyTorch and `sklearn` means classical machine learning. The code is parsed, never run. |
+| Jupyter (`.ipynb`) | Markdown cells and the code (as for Python) go to the idea. Printed outputs with numbers, such as `test accuracy: 0.912`, go to results data. Progress bars are skipped. |
+
+Older `.doc`, `.ppt` and `.xls` files are refused with a message asking you to save them in the newer format. Files are read in memory on this computer and are not stored. Only the text you then save is kept.
+
+After reading, you see what was found and can change all of it before anything is saved:
+
+- **Idea**: the text that will become the idea, a suggested title, and the techniques seen in code. **Draft a short idea with the model** turns long material into four lines (problem, method, setting, what is new), and each line becomes a starting claim. If no model is set up, or the model fails, the same lines are picked from the text by code, and the page says so.
+- **Results data**: tables and measurements, with the numbers Priorscope recognised. On an idea, this goes to **Your results** as a draft you review before **Save and review**. On the Desk and on **New idea**, it is saved as the idea's first results entry, named "From uploaded files".
+
+On an idea's page, new material is added below the current idea text (or replaces it if the idea is nearly empty). Save it as a new version as usual.
+
+### Working with smaller models
+
+Checks are built to keep working with small local models:
+
+- Replies are read leniently: code fences, trailing commas, Python-style `True`/`None`, a reply cut off by the token limit, and labels like "Anticipates." or "PARTIAL" are repaired by code before they are checked against the expected format. Anything still invalid is asked for again, with an example of the expected shape.
+- If the model cannot write claims or search queries, they are built from your text by code, so a check never stops there. You review claims before searching either way.
+- Ideas with more than four claims are judged three claims at a time. A claim the model skipped is asked about again on its own, so "not answered" never quietly becomes "unrelated".
+- A quote shortened with "..." is accepted only if every piece is found word for word, in order, in the paper text.
+
+None of this changes the judge's instructions, and the verifier is as strict as before. A weak model can still miss real overlap, so read the evidence.
 
 ### Re-checking and resuming
 

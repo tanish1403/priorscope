@@ -3,6 +3,7 @@ import { Link, Route, Routes, useLocation, useNavigate, useParams } from 'react-
 import { api, del, fmtDate, get, patch, post, useLoad } from '../api'
 import { Badge, Confirm, Crumbs, Err, Loading, ProjectCtx, Tabs, CONF_KIND, VERDICT_KIND, useAction, useTitle } from '../ui'
 import IdeaPage from './Idea'
+import { Applied, Dropzone, Material, MaterialReview } from '../Material'
 import ReportPage from './Report'
 import RunPage from './Run'
 
@@ -11,23 +12,25 @@ const STATUS_KIND: Record<string, 'ok' | 'warn' | 'bad' | 'info'> = { done: 'ok'
 function Ideas({ pid }: { pid: string }) {
   const { data, error, loading, reload } = useLoad(() => get(`/api/projects/${pid}/ideas`), [pid])
   const [title, setTitle] = useState(''), [text, setText] = useState('')
+  const [mat, setMat] = useState<Material | null>(null), [extra, setExtra] = useState<Applied | null>(null)
   const a = useAction(), nav = useNavigate()
   return (
     <div className="two">
       <section className="card" aria-labelledby="ni">
         <h2 id="ni" style={{ marginTop: 0 }}>New idea</h2>
-        <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { const i = await post(`/api/projects/${pid}/ideas`, { title, text }); nav(`/p/${pid}/idea/${i.id}`) }) }}>
+        <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { const i = await post(`/api/projects/${pid}/ideas`, { title, text, claims: extra?.claims || [], results: extra?.results || '' }); nav(`/p/${pid}/idea/${i.id}`) }) }}>
           <label htmlFor="it">Short title</label>
           <input id="it" type="text" value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={300} />
           <label htmlFor="ix">Describe the idea</label>
           <textarea id="ix" value={text} onChange={(e) => setText(e.target.value)} required minLength={10} maxLength={20000} />
           <p className="hint">What problem, what method, in what setting, and what you think is new. A few sentences is enough.</p>
-          <label htmlFor="ipdf">Or fill this from a draft PDF</label>
-          <input id="ipdf" type="file" accept="application/pdf" onChange={(e) => {
-            const f = e.target.files?.[0]; if (!f) return
-            const fd = new FormData(); fd.append('file', f)
-            a.run(async () => { const r = await api('POST', `/api/projects/${pid}/pdf-to-text`, fd); setText(r.text); if (!title) setTitle(f.name.replace(/\.pdf$/i, '')) }); e.target.value = ''
-          }} />
+          {!mat && <Dropzone compact onRead={setMat} label="Fill this from files" />}
+          {mat && <MaterialReview m={mat} applyLabel="Fill the form" onDiscard={() => setMat(null)}
+            onApply={(x) => { if (x.text) setText(x.text); if (x.title && !title) setTitle(x.title); setExtra(x); setMat(null) }} />}
+          {extra && (extra.claims.length > 0 || extra.results) && (
+            <p className="attached small">{extra.claims.length > 0 && <span className="chip">{extra.claims.length} claims drafted</span>}
+              {extra.results && <span className="chip">Results data attached</span>}
+              <button type="button" className="small quiet" onClick={() => setExtra(null)}>Remove</button></p>)}
           <Err msg={a.error} />
           <div style={{ marginTop: '.6rem' }}><button className="primary" disabled={a.busy}>Save idea</button></div>
         </form>

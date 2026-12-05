@@ -39,6 +39,11 @@ class QuoteCheck:
 def check_quote(quote: str, abstract: str, full_text: str = "") -> QuoteCheck:
     q = normalise(quote or "")
     q = q.strip(" .…\"'")
+    # Small models often shorten a long passage with "..." in the middle. Each piece must then be
+    # found on its own, in the same text and in order; pieces shorter than the minimum do not count.
+    pieces = [x.strip(" .…\"'") for x in re.split(r"\s*(?:\.\.\.|…|\[\.\.\.\])\s*", q)]
+    if len(pieces) > 1:
+        return _check_pieces([x for x in pieces if x], abstract, full_text)
     if len(q) < MIN_QUOTE_CHARS or len(q) > MAX_QUOTE_CHARS:
         return QuoteCheck(False, 0.0, "")
     best = QuoteCheck(False, 0.0, "")
@@ -55,6 +60,23 @@ def check_quote(quote: str, abstract: str, full_text: str = "") -> QuoteCheck:
     if not best.verified:
         best.basis = ""
     return best
+
+
+def _check_pieces(pieces: list[str], abstract: str, full_text: str) -> QuoteCheck:
+    if sum(len(x) for x in pieces) < MIN_QUOTE_CHARS or any(len(x) < 12 for x in pieces):
+        return QuoteCheck(False, 0.0, "")
+    for basis, text in (("abstract", abstract), ("full_text", full_text)):
+        if not text:
+            continue
+        t, pos = normalise(text), 0
+        for x in pieces:
+            i = t.find(x, pos)
+            if i < 0:
+                break
+            pos = i + len(x)
+        else:
+            return QuoteCheck(True, 100.0, basis)
+    return QuoteCheck(False, 0.0, "")
 
 
 def citation_exists(paper_key: str, retrieved_keys: set[str]) -> bool:

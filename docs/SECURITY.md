@@ -14,4 +14,6 @@
 
 **Generated code.** Runs only in the sandbox (Pyodide under Node's permission model, behind an OS-level network block that a startup probe must prove). Time and memory limits; data is read-only. Tests cover fetch, host file read, writes to /data, infinite loops and memory hogs. No claim is made about unknown escapes.
 
+**Uploaded files.** Read in memory and not stored; only the text you keep is saved. Code (.py, .ipynb) is parsed, never run, and notebook outputs are treated as text. Office files are parsed as zipped XML with defusedxml, with limits on file size (15 MB), file count (8) and unpacked size (40 MB) against zip bombs. The upload routes require a session and CSRF token.
+
 **Your data.** Project export/import (zip, versioned), `DELETE /api/me/data`, audit log, `priorscope backup` (contains your secret key; keep it private).

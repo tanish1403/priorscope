@@ -75,16 +75,47 @@ def reusable_judgements(db, report_id: int | None, project_id: int, version_id: 
 
 # ------------------------------------------------------------------ model steps
 def extract_claims(provider, text: str) -> list[dict]:
-    data, _ = complete_json(provider, prompts.CLAIMS_SYSTEM, "IDEA:\n" + text[:8000], prompts.CLAIMS_SCHEMA)
+    """Claims from the model; if it cannot produce valid ones, claims picked from the text by code,
+    so a weak model never blocks a check (the user reviews claims before searching either way)."""
+    try:
+        data, _ = complete_json(provider, prompts.CLAIMS_SYSTEM, "IDEA:\n" + text[:8000], prompts.CLAIMS_SCHEMA)
+        claims = [c for c in data["claims"] if len(c["text"].split()) >= 2]
+    except ProviderError:
+        claims = []
+    if not claims:
+        claims = fallback_claims(text)
+        if not claims:
+            raise ProviderError("Could not find claims in the idea text. Write them yourself.")
     return [{"id": f"C{i}", "kind": c["kind"], "text": c["text"].strip()}
-            for i, c in enumerate(data["claims"], 1)]
+            for i, c in enumerate(claims, 1)]
+
+
+_KIND_CUES = [("problem", r"\b(problem|challenge|struggle|fail|limitation|difficult|lack|cannot|hard to|issue)\b"),
+              ("setting", r"\b(dataset|benchmark|setting|domain|in the context|under|scenario|environment|on [A-Z]\w+)\b"),
+              ("contribution", r"\b(we show|we demonstrate|contribution|novel|first|outperform|state of the art|improv)\w*"),
+              ("method", r"\b(we propose|we use|using|method|approach|model|architecture|algorithm|framework|fus|train)\w*")]
+
+
+def fallback_claims(text: str, n: int = 4) -> list[dict]:
+    """Deterministic claims: the most content-rich sentences, each given a kind by simple cues."""
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if 30 <= len(s.strip()) <= 400]
+    scored = sorted(range(len(sents)), key=lambda i: -len(set(ranking.tokens(sents[i]))))[:n]
+    out = []
+    for i in sorted(scored):
+        kind = next((k for k, rx in _KIND_CUES if re.search(rx, sents[i], re.I)), "method")
+        out.append({"kind": kind, "text": sents[i][:400]})
+    return out
 
 
 def make_queries(provider, claims: list[dict], idea_text: str) -> list[str]:
     body = "\n".join(f"- ({c['kind']}) {c['text']}" for c in claims)
-    data, _ = complete_json(provider, prompts.QUERIES_SYSTEM, "CLAIMS:\n" + body, prompts.QUERIES_SCHEMA)
+    try:
+        data, _ = complete_json(provider, prompts.QUERIES_SYSTEM, "CLAIMS:\n" + body, prompts.QUERIES_SCHEMA)
+    except ProviderError:
+        data = {"queries": []}          # fall back to queries built by code below
     seen, out = set(), []
     for q in data["queries"]:
+        q = " ".join(q.split()[:10])    # weak models sometimes write sentences, not queries
         q = re.sub(r"[\"'()]", "", q).strip()
         if q and q.lower() not in seen:
             seen.add(q.lower())
@@ -94,13 +125,47 @@ def make_queries(provider, claims: list[dict], idea_text: str) -> list[str]:
     return [q for q in dict.fromkeys(out) if q][:10]
 
 
-def judge_paper(provider, claims: list[dict], paper: Paper, excerpts: str) -> list[dict]:
+JUDGE_BATCH = 3     # claims per model call when an idea has many: small models lose track of long lists
+
+
+def _judge_once(provider, claims: list[dict], paper: Paper, excerpts: str) -> list[dict]:
     claims_txt = "\n".join(f"{c['id']} ({c['kind']}): {c['text']}" for c in claims)
     user = (f"CLAIMS OF THE IDEA:\n{claims_txt}\n\n"
             f"Return one judgement per claim id.\n\n<paper>\nTitle: {prompts.neutralise(paper.title)}\n"
             f"Year: {paper.year or 'unknown'}\n{prompts.neutralise(excerpts)}\n</paper>")
     data, _ = complete_json(provider, prompts.JUDGE_SYSTEM, user, prompts.JUDGE_SCHEMA, max_tokens=1500)
-    return data["judgements"]
+    ids = {c["id"] for c in claims}
+    out = {}
+    for j in data["judgements"]:
+        cid = str(j.get("claim_id", "")).strip().upper()
+        cid = cid if cid in ids else ("C" + cid if "C" + cid in ids else cid)   # "1" -> "C1"
+        if cid in ids and cid not in out:
+            out[cid] = {**j, "claim_id": cid}
+    return list(out.values())
+
+
+def judge_paper(provider, claims: list[dict], paper: Paper, excerpts: str) -> list[dict]:
+    """One judgement per claim. Ideas with more than four claims are judged a few claims at a time,
+    and claims the model left out are asked about once more on their own, so a forgetful model
+    does not silently turn "not answered" into "unrelated". The prompts themselves are unchanged."""
+    batches = [claims] if len(claims) <= 4 else [claims[i:i + JUDGE_BATCH] for i in range(0, len(claims), JUDGE_BATCH)]
+    got: dict[str, dict] = {}
+    failures = 0
+    for b in batches:
+        try:
+            got.update({j["claim_id"]: j for j in _judge_once(provider, b, paper, excerpts)})
+        except ProviderError:
+            failures += 1
+    missing = [c for c in claims if c["id"] not in got]
+    if missing and failures < len(batches):        # the model works, it just skipped some claims
+        for c in missing:
+            try:
+                got.update({j["claim_id"]: j for j in _judge_once(provider, [c], paper, excerpts)})
+            except ProviderError:
+                pass
+    if not got:
+        raise ProviderError("The model gave no usable judgement for this paper.")
+    return [got[c["id"]] for c in claims if c["id"] in got]
 
 
 # ------------------------------------------------------------------ full text

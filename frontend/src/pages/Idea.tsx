@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { del, fmtDate, get, post, put, useLoad } from '../api'
 import { ResultsPanel } from './Advice'
+import { Dropzone, Material, MaterialReview } from '../Material'
 import { Badge, CONF_KIND, Confirm, Err, KIND_LABEL, Loading, Meter, Note, ProjectCrumbs, VERDICT_KIND, useAction, useProject, useTitle } from '../ui'
 
 interface Claim { kind: string; text: string }
@@ -20,6 +21,8 @@ export default function IdeaPage({ pid }: { pid: string }) {
   const [cmpA, setCmpA] = useState(0), [cmpB, setCmpB] = useState(0)
   const [diff, setDiff] = useState<any>(null)
   const [confirmDel, setConfirmDel] = useState(false)
+  const [mat, setMat] = useState<Material | null>(null)
+  const [resultsPrefill, setResultsPrefill] = useState('')
   const latest = idea?.versions?.[idea.versions.length - 1]?.version || 0
   const cur = idea?.versions?.find((v: any) => v.version === ver)
   const { data: reports, reload: reloadReports } = useLoad(() => get(`/api/projects/${pid}/ideas/${iid}/reports`), [pid, iid])
@@ -50,6 +53,13 @@ export default function IdeaPage({ pid }: { pid: string }) {
 
       <section className="card" aria-labelledby="txt">
         <h2 id="txt" className="sub">Idea text</h2>
+        {!mat && <Dropzone compact onRead={setMat} label="Add material from files" hint="A paper, draft, slides, code or notebook: its concept goes into the idea text (as a new version) and any results or tables go to Your results. You review everything first." />}
+        {mat && <MaterialReview m={mat} applyLabel="Apply to this idea" onDiscard={() => setMat(null)} onApply={(x) => {
+          if (x.text) setText(cur.text.trim().length < 20 ? x.text : `${text.trim()}\n\n${x.text}`)
+          if (x.claims.length) setClaims(x.claims.slice(0, 8))
+          if (x.results) { setResultsPrefill(x.results); setTimeout(() => document.getElementById('res-h')?.scrollIntoView({ behavior: 'smooth' }), 50) }
+          setMat(null)
+        }} />}
         <label htmlFor="itx" className="sr">Idea text</label>
         <textarea id="itx" value={text} onChange={(e) => setText(e.target.value)} style={{ minHeight: '9rem' }} />
         <div className="row" style={{ marginTop: '.5rem' }}>
@@ -132,7 +142,7 @@ export default function IdeaPage({ pid }: { pid: string }) {
         </section>
       )}
 
-      <ResultsPanel pid={pid} iid={iid} />
+      <ResultsPanel pid={pid} iid={iid} prefill={resultsPrefill} />
 
       <section aria-labelledby="tl">
         <h2 id="tl">Progress across versions</h2>

@@ -72,6 +72,9 @@ def overview(ctx: Auth, db: DB):
 
 class QuickIn(BaseModel):
     text: str = Field(min_length=10, max_length=20000)
+    title: str = Field(default="", max_length=300)
+    claims: list["ClaimIn"] = Field(default_factory=list, max_length=8)   # e.g. drafted from uploaded files
+    results: str = Field(default="", max_length=20000)                   # data read from uploaded files
 
 
 @router.post("/quick")
@@ -82,11 +85,12 @@ def quick_idea(b: QuickIn, ctx: Auth, db: DB):
         proj = Project(owner_id=ctx.user.id, name="Quick checks", mode="novelty")
         db.add(proj)
         db.flush()
-    title = " ".join(b.text.split())[:70].rstrip(" ,.;:") or "Untitled idea"
+    title = b.title.strip() or " ".join(b.text.split())[:70].rstrip(" ,.;:") or "Untitled idea"
     idea = Idea(project_id=proj.id, title=title)
     db.add(idea)
     db.flush()
-    db.add(IdeaVersion(idea_id=idea.id, version=1, text=b.text.strip(), claims=[]))
+    db.add(IdeaVersion(idea_id=idea.id, version=1, text=b.text.strip(), claims=_claims(b.claims)))
+    _seed_results(db, proj, idea, b.results)
     proj.updated_at = now()
     db.commit()
     return {"project_id": proj.id, "idea_id": idea.id}
@@ -116,6 +120,8 @@ def delete_project(p: Proj, ctx: Auth, db: DB):
 class IdeaIn(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     text: str = Field(min_length=10, max_length=20000)
+    claims: list["ClaimIn"] = Field(default_factory=list, max_length=8)
+    results: str = Field(default="", max_length=20000)
 
 
 class VersionIn(BaseModel):
@@ -129,6 +135,22 @@ class ClaimIn(BaseModel):
 
 class ClaimsIn(BaseModel):
     claims: list[ClaimIn] = Field(min_length=1, max_length=8)
+
+
+QuickIn.model_rebuild()
+IdeaIn.model_rebuild()
+
+
+def _claims(cs: list[ClaimIn]) -> list[dict]:
+    return [{"id": f"C{n}", "kind": c.kind, "text": c.text.strip()} for n, c in enumerate(cs, 1)]
+
+
+def _seed_results(db, p: Project, idea: Idea, text: str) -> None:
+    """Data that came with the idea's files becomes its first results entry (editable later)."""
+    if len(text.strip()) >= 5:
+        from ..pipeline.advice import parse_metrics
+        db.add(ResultLog(project_id=p.id, idea_id=idea.id, title="From uploaded files", text=text.strip(),
+                         metrics=parse_metrics(text)))
 
 
 def _idea_in(db, p: Project, iid: int) -> Idea:
@@ -165,8 +187,9 @@ def create_idea(b: IdeaIn, p: Proj, db: DB):
     i = Idea(project_id=p.id, title=b.title)
     db.add(i)
     db.flush()
-    v = IdeaVersion(idea_id=i.id, version=1, text=b.text, claims=[])
+    v = IdeaVersion(idea_id=i.id, version=1, text=b.text, claims=_claims(b.claims))
     db.add(v)
+    _seed_results(db, p, i, b.results)
     p.updated_at = now()
     db.commit()
     return {"id": i.id, "title": i.title, "version": _vout(v)}

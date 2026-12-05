@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { fmtDate, get, post, useLoad } from '../api'
 import { useApp } from '../App'
+import { Applied, Dropzone, Material, MaterialReview } from '../Material'
 import { Badge, Err, Gauge, Loading, ReticleBg, VERDICT_COLOR, VERDICT_TITLE, useAction, useTitle } from '../ui'
 
 export default function Desk() {
@@ -11,6 +12,8 @@ export default function Desk() {
   const { data: ov, loading } = useLoad(() => get('/api/projects/overview'), [])
   const { data: profiles } = useLoad(() => get('/api/providers'), [])
   const [text, setText] = useState('')
+  const [mat, setMat] = useState<Material | null>(null)
+  const [extra, setExtra] = useState<Applied | null>(null)
   const a = useAction()
   const hasModel = !!profiles?.some((p: any) => p.model)
   const todo = [
@@ -25,7 +28,7 @@ export default function Desk() {
       <section className="hero" aria-labelledby="hh">
         <h1 id="hh">Is your idea already out there, {me.username}?</h1>
         <p className="muted">Describe it in a few sentences. Priorscope finds the closest published work and shows the exact lines that overlap.</p>
-        <form className="composer" onSubmit={(e) => { e.preventDefault(); a.run(async () => { const r = await post('/api/projects/quick', { text }); nav(`/p/${r.project_id}/idea/${r.idea_id}`) }) }}>
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); a.run(async () => { const r = await post('/api/projects/quick', { text, title: extra?.title || '', claims: extra?.claims || [], results: extra?.results || '' }); nav(`/p/${r.project_id}/idea/${r.idea_id}`) }) }}>
           <ReticleBg />
           <label htmlFor="q" className="sr">Describe your research idea</label>
           <textarea id="q" value={text} onChange={(e) => setText(e.target.value)} minLength={10} maxLength={20000} required aria-describedby="q-hint"
@@ -35,7 +38,17 @@ export default function Desk() {
             <span className="hint" id="q-hint">You review the claims before anything is searched. <span className="kbdhint">Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to start.</span></span>
             <button className="primary" disabled={a.busy || text.trim().length < 10}>{a.busy ? 'Saving…' : 'Start a check'}</button>
           </div>
+          {extra && (extra.claims.length > 0 || extra.results) && (
+            <p className="attached small" aria-live="polite">
+              {extra.title && <span className="chip">Title: {extra.title}</span>}
+              {extra.claims.length > 0 && <span className="chip">{extra.claims.length} claims drafted</span>}
+              {extra.results && <span className="chip">Results data attached</span>}
+              <button type="button" className="small quiet" onClick={() => setExtra(null)}>Remove</button>
+            </p>)}
         </form>
+        {!mat && <Dropzone compact onRead={setMat} label="Start from files instead" />}
+        {mat && <MaterialReview m={mat} applyLabel="Put this in the box above" onDiscard={() => setMat(null)}
+          onApply={(x) => { if (x.text) setText(x.text); setExtra(x); setMat(null); setTimeout(() => document.getElementById('q')?.focus(), 0) }} />}
         <Err msg={a.error} />
       </section>
 

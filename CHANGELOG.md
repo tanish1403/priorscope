@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Start from files
+- Drop files on the Desk, on **New idea**, on an idea's page or on **Your results**: PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), CSV/TSV, Python (`.py`), Jupyter (`.ipynb`), Markdown, LaTeX and text. Up to 8 files of 15 MB each are read in memory and never stored.
+- Code reads them with no new dependencies. Office files are read as zipped XML with size limits against zip bombs, and Python is parsed with `ast` and never run. Papers are split by section heading: abstract, introduction and method go to the idea, and experiments, results and tables go to results data. Code yields its concept from docstrings, comments, names, settings and the libraries it imports. Notebooks also give their printed results.
+- You review and edit both parts before saving. **Draft a short idea with the model** turns the material into problem, method, setting and what is new, and each line becomes a starting claim. If there is no model, or it fails, code picks the sentences instead.
+- A new idea can carry its starting claims and its first results entry ("From uploaded files"), so you don't add them separately.
+- New routes: `GET /api/ingest/formats`, `POST /api/ingest` (multipart `files`) and `POST /api/ingest/draft`. They need a signed-in user and CSRF, and touch no project data. `POST /api/projects/quick` and `POST /api/projects/{pid}/ideas` accept optional `claims` and `results` (and `title` for quick).
+
+### Sturdier with smaller models
+- Model replies are repaired against the expected JSON shape before validation: lenient parsing (fences, trailing commas, Python literals, cut-off replies, unclosed think blocks), near-miss labels mapped to the allowed ones, a bare list wrapped, over-long text truncated, and invalid list items dropped. The retry prompt now shows a small example of the expected shape.
+- Claim extraction and query writing fall back to code when the model fails. Ideas with more than four claims are judged three claims at a time, and claims the model skipped are asked about again on their own. Claim ids like `"1"` are read as `C1`.
+- Quotes shortened with "..." are verified piece by piece, in order. Judge and scoring prompts are unchanged, so re-check reuse still works.
+
+### A more interactive report and a new look
+- New "spectral" theme (violet ink, lilac paper, a deep aubergine dark mode, a violet to rose accent gradient). Verified quotes are marked in mint. Fonts are still bundled, so nothing loads from the network.
+- The report opens with a verdict hero (overlap dial, confidence bar, coverage tiles) and claim cards that focus the whole report on one claim. Below them are five tabs, each with its own link: an **Evidence map** (your idea in the centre, papers placed by relevance, shaped and coloured by their strongest label, sized by citations, with the selected paper's quotes beside it and keyboard navigation), **Papers** (search, label filters, sort), **Claims × papers** (a heat grid with a cross-hair), **Next steps** (the research tools) and **How it was searched**.
+
 ### Citation expansion
 - A novelty check now also follows the references and citations of the 3 closest papers through the Semantic Scholar Graph API (`/paper/{id}/references` and `/citations`), up to 20 new papers per seed. They are deduplicated by paper key, ranked with the keyword results and judged like any other paper, so earlier work that uses different words can still be found. Uses Semantic Scholar's rate limiter and the 7-day cache; off in offline mode and when Semantic Scholar is not enabled. Judge and scoring prompts are unchanged, so re-checks can still reuse judgements.
 - On by default, per check: a checkbox on the idea page, and `expand_seeds` (0 to 10, 0 = off) and `expand_per_seed` (1 to 50) on `POST /api/projects/{pid}/ideas/{iid}/versions/{ver}/check`. Retry and resume keep the setting of the original report.

@@ -13,7 +13,7 @@ from sqlalchemy import update
 from .. import __version__
 from ..config import Settings, load_settings
 from ..db import Report, make_engine, make_sessionmaker, now
-from . import advice, auth, modes, projects, providers, reports, settings as settings_api
+from . import advice, auth, ingest, modes, projects, providers, reports, settings as settings_api
 from .deps import Runtime
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
@@ -41,7 +41,7 @@ UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 def all_routers():
     """The single list of routers; the access-control inventory test iterates it too."""
     return [auth.router, providers.router, settings_api.router, projects.router, reports.router, modes.router,
-            advice.router]
+            advice.router, ingest.router]
 
 
 def create_app(settings: Settings | None = None, transport=None) -> FastAPI:

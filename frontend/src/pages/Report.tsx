@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { del, fmtDate, get, post, useLoad, usePoll } from '../api'
-import { ClaimChips, Heatmap, Orbit, PaperEvidence, RANK, strongest } from '../Evidence'
+import { ClaimNav, Heatmap, HideButton, Legend, Orbit, PaperEvidence, RANK, strongest } from '../Evidence'
+import { Score, score, useHidden } from '../whatif'
 import { Alternatives, Benchmarks, RelatedWork } from './Advice'
 import { Badge, Confirm, Err, Gauge, Glyph, LABEL_TEXT, Loading, Note, Pipeline, ProjectCrumbs, VERDICT_COLOR, VERDICT_TITLE, useAction, useProject, useTitle } from '../ui'
 
@@ -18,18 +19,39 @@ const TABS = [
   { id: 'help', label: 'Next steps' }, { id: 'search', label: 'How it was searched' }] as const
 type Tab = typeof TABS[number]['id']
 
-function Hero({ res }: { res: any }) {
+/** What a verdict means for the person reading it, in one plain sentence. */
+const VERDICT_MEANING: Record<string, string> = {
+  likely_anticipated: 'At least one of your claims is already fully done in an earlier paper, and most of the idea overlaps with published work.',
+  partly_anticipated: 'Some of your claims are already done in earlier papers; other parts look less covered.',
+  partial_overlap_found: 'Earlier papers do parts of what you describe, but none does a whole claim.',
+  no_anticipating_evidence_found: 'The papers judged only touch the same area. This is not proof that the idea is new: it depends on how thorough the search was.',
+  inconclusive: 'No paper could be judged, so there is nothing to compare against.',
+}
+
+function Hero({ res, now, hiddenCount, onReset }: { res: any; now: Score; hiddenCount: number; onReset: () => void }) {
   const conf = res.confidence
   const segs = Math.round(conf.score * 10)
   const okSources = Object.values(res.source_status).filter((x) => x === 'ok').length
+  const v = hiddenCount ? now.verdict : res.verdict
+  const ov = hiddenCount ? now.overlap : res.overlap
   return (
-    <section className="vhero" aria-labelledby="verdict" style={{ ['--v' as any]: VERDICT_COLOR[res.verdict] }}>
-      <div className="vh-dial"><Gauge value={res.overlap} color={VERDICT_COLOR[res.verdict]} /></div>
+    <section className={`vhero${hiddenCount ? ' whatif' : ''}`} aria-labelledby="verdict" style={{ ['--v' as any]: VERDICT_COLOR[v] }}>
+      <div className="vh-dial"><Gauge value={ov} color={VERDICT_COLOR[v]} /></div>
       <div className="vh-body">
-        <h2 id="verdict">{VERDICT_TITLE[res.verdict] || res.verdict.replace(/_/g, ' ')}</h2>
-        <p className="statement">{res.statement}</p>
+        {hiddenCount > 0 && (
+          <p className="vh-whatif" role="status">
+            <b>What-if:</b> {hiddenCount} paper{hiddenCount === 1 ? '' : 's'} hidden. Overlap <s>{Math.round(res.overlap * 100)}%</s> → <b>{Math.round(ov * 100)}%</b>.
+            <button type="button" className="small" onClick={onReset}>Count all papers again</button>
+          </p>)}
+        <p className="vh-kicker">Verdict</p>
+        <h2 id="verdict">{VERDICT_TITLE[v] || v.replace(/_/g, ' ')}</h2>
+        <p className="vh-meaning">{VERDICT_MEANING[v]}</p>
+        <details className="vh-explain"><summary>How the {Math.round(ov * 100)}% is worked out</summary>
+          <p>Each claim gets the score of the strongest paper against it: <b>Anticipates</b> 100%, <b>Partial overlap</b> 50%, <b>Related only</b> 15%, nothing else 0%. The overlap is the average over your claims. A label only counts when the paper’s quote was found word for word in its text.</p>
+          <p className="muted small">{res.statement}</p>
+        </details>
         <div className={`vh-conf c-${conf.level}`}>
-          <span className="vh-conf-l">Confidence <b>{conf.level}</b></span>
+          <span className="vh-conf-l">Search confidence <b>{conf.level}</b></span>
           <span className="seg" role="img" aria-label={`Confidence score ${Math.round(conf.score * 100)} percent`}>
             {Array.from({ length: 10 }, (_, i) => <i key={i} className={i < segs ? 'on' : ''} style={{ ['--i' as any]: i }} />)}
           </span>
@@ -39,7 +61,7 @@ function Hero({ res }: { res: any }) {
         </div>
       </div>
       <dl className="vh-stats">
-        <div><dt>papers judged</dt><dd className="num">{res.coverage.papers_judged}</dd></div>
+        <div><dt>papers judged</dt><dd className="num">{hiddenCount ? now.judged : res.coverage.papers_judged}{hiddenCount > 0 && <small>/{res.coverage.papers_judged}</small>}</dd></div>
         <div><dt>read in full</dt><dd className="num">{res.coverage.full_text_papers}</dd></div>
         <div><dt>quotes verified</dt><dd className="num">{res.coverage.quotes_verified}<small>/{res.coverage.quotes_total}</small></dd></div>
         <div><dt>sources answered</dt><dd className="num">{okSources}<small>/{Object.keys(res.source_status).length}</small></dd></div>
@@ -49,34 +71,37 @@ function Hero({ res }: { res: any }) {
   )
 }
 
-function PapersTab({ papers, claims, claim, onOpen }: { papers: any[]; claims: any[]; claim: string; onOpen: (n: number) => void }) {
+function PapersTab({ papers, claims, claim, onOpen, hidden, onToggle, onReset }: {
+  papers: any[]; claims: any[]; claim: string; onOpen: (n: number) => void; hidden: Set<string>; onToggle: (k: string) => void; onReset: () => void
+}) {
   const [q, setQ] = useState('')
-  const [only, setOnly] = useState<'all' | 'anticipates' | 'partial' | 'related'>('all')
+  const [only, setOnly] = useState<'all' | 'anticipates' | 'partial' | 'related' | 'hidden'>('all')
   const [via, setVia] = useState(false), [full, setFull] = useState(false)
   const [sort, setSort] = useState<'evidence' | 'relevance' | 'year' | 'citations'>('evidence')
   const rows = useMemo(() => {
     const all = papers.map((p, i) => ({ p, n: i + 1, best: strongest(p, claim) }))
-    const f = all.filter(({ p, best }) => (only === 'all' || best === only) && (!via || p.via_citations) && (!full || p.has_full_text)
+    const f = all.filter(({ p, best }) => (only === 'all' || (only === 'hidden' ? hidden.has(p.key) : best === only)) && (!via || p.via_citations) && (!full || p.has_full_text)
       && (!q || `${p.title} ${p.authors.join(' ')} ${p.year}`.toLowerCase().includes(q.toLowerCase())))
     const by: Record<string, (a: any, b: any) => number> = {
       evidence: (a, b) => RANK[b.best] - RANK[a.best] || a.n - b.n, relevance: (a, b) => b.p.relevance - a.p.relevance,
       year: (a, b) => (b.p.year || 0) - (a.p.year || 0), citations: (a, b) => (b.p.citations || 0) - (a.p.citations || 0) }
     return f.sort(by[sort])
-  }, [papers, claim, q, only, via, full, sort])
+  }, [papers, claim, q, only, via, full, sort, hidden])
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: papers.length, anticipates: 0, partial: 0, related: 0 }
+    const c: Record<string, number> = { all: papers.length, anticipates: 0, partial: 0, related: 0, hidden: hidden.size }
     papers.forEach((p) => { const b = strongest(p, claim); if (b in c) c[b]++ })
     return c
-  }, [papers, claim])
+  }, [papers, claim, hidden])
+  const filters = ['all', 'anticipates', 'partial', 'related', ...(hidden.size ? ['hidden'] : [])] as const
   return (
     <div>
       <div className="toolbar" role="search">
         <label htmlFor="pq" className="sr">Search papers</label>
         <input id="pq" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search titles, authors, years" />
         <div className="segmented" role="group" aria-label="Show papers by strongest label">
-          {(['all', 'anticipates', 'partial', 'related'] as const).map((l) => (
-            <button key={l} aria-pressed={only === l} onClick={() => setOnly(l)}>
-              {l !== 'all' && <Glyph label={l} />}{l === 'all' ? 'All' : LABEL_TEXT[l]}<span className="count">{counts[l]}</span></button>))}
+          {filters.map((l) => (
+            <button key={l} aria-pressed={only === l} onClick={() => setOnly(l as any)}>
+              {l !== 'all' && l !== 'hidden' && <Glyph label={l} />}{l === 'all' ? 'All' : l === 'hidden' ? 'Hidden' : LABEL_TEXT[l]}<span className="count">{counts[l]}</span></button>))}
         </div>
         <label className="inline"><input type="checkbox" checked={via} onChange={(e) => setVia(e.target.checked)} /> Found via citations</label>
         <label className="inline"><input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} /> Full text read</label>
@@ -85,21 +110,27 @@ function PapersTab({ papers, claims, claim, onOpen }: { papers: any[]; claims: a
             <option value="evidence">Strongest evidence</option><option value="relevance">Relevance</option>
             <option value="year">Newest</option><option value="citations">Most cited</option></select></label>
       </div>
-      <p className="small muted" aria-live="polite">{rows.length} of {papers.length} papers{claim ? `, labels for ${claim}` : ''}.</p>
+      <p className="small muted listnote" aria-live="polite">{rows.length} of {papers.length} papers{claim ? `, labels for ${claim}` : ''}.
+        {' '}Use <span className="inline-eye"><b>Hide</b></span> on a paper to see how much overlap remains without it.
+        {hidden.size > 0 && <> <button type="button" className="linkbtn" onClick={onReset}>Count all {hidden.size} hidden again</button></>}</p>
       <ul className="prow-list">
-        {rows.map(({ p, n, best }) => (
-          <li key={p.key} className={`prow l-${best}`}>
-            <button className="prow-main" onClick={() => onOpen(n)} aria-label={`Open evidence for P${n}: ${p.title}`}>
-              <span className="prow-n">P{n}</span>
-              <span className="prow-t"><span className="t">{p.title}</span>
-                <span className="m">{p.authors.slice(0, 2).join(', ')}{p.authors.length > 2 ? ' et al.' : ''} · {p.year || 'n.d.'}{p.citations != null ? ` · ${p.citations} cites` : ''}{p.via_citations ? ' · via citations' : ''}</span></span>
-              <span className="prow-strip" aria-hidden="true">{claims.map((c) => {
-                const l = p.judgements.find((j: any) => j.claim_id === c.id)?.label || 'unrelated'
-                return <span key={c.id} className={claim && claim !== c.id ? 'faint' : ''} title={`${c.id}: ${LABEL_TEXT[l]}`}><Glyph label={l} /></span>
-              })}</span>
-              <span className="prow-rel" aria-hidden="true"><i style={{ width: `${Math.round((p.relevance || 0) * 100)}%` }} /></span>
-            </button>
-          </li>))}
+        {rows.map(({ p, n, best }) => {
+          const off = hidden.has(p.key)
+          return (
+            <li key={p.key} className={`prow l-${off ? 'off' : best}${off ? ' is-hidden' : ''}`}>
+              <button className="prow-main" onClick={() => onOpen(n)} aria-label={`Open evidence for P${n}: ${p.title}`}>
+                <span className="prow-n mono">P{n}</span>
+                <span className="prow-t"><span className="t">{p.title}</span>
+                  <span className="m">{p.authors.slice(0, 2).join(', ')}{p.authors.length > 2 ? ' et al.' : ''} · {p.year || 'n.d.'}{p.citations != null ? ` · ${p.citations} cites` : ''}{p.via_citations ? ' · via citations' : ''}{off ? ' · hidden from the score' : ''}</span></span>
+                <span className="prow-strip" aria-hidden="true">{claims.map((c) => {
+                  const l = p.judgements.find((j: any) => j.claim_id === c.id)?.label || 'unrelated'
+                  return <span key={c.id} className={claim && claim !== c.id ? 'faint' : ''} title={`${c.id}: ${LABEL_TEXT[l]}`}><Glyph label={l} /></span>
+                })}</span>
+                <span className="prow-best">{LABEL_TEXT[best]}</span>
+              </button>
+              <HideButton p={p} hidden={off} onToggle={onToggle} compact />
+            </li>)
+        })}
       </ul>
       {rows.length === 0 && <p className="empty">No paper matches these filters.</p>}
     </div>
@@ -124,11 +155,15 @@ export default function ReportPage({ pid }: { pid: string }) {
   useTitle(rep && (rep.idea ? `Report on ${rep.idea.title}` : `Report ${rid}`), proj.name)
   const res = rep?.result || {}
   const papers: any[] = res.papers || []
+  const claims: any[] = res.claims || []
+  const { hidden, toggle, clear } = useHidden(`${pid}-${rid}`)
+  const baseScore = useMemo(() => score(papers, claims, new Set()), [papers, claims])
+  const now = useMemo(() => score(papers, claims, hidden), [papers, claims, hidden])
+  const hiddenCount = papers.filter((p) => hidden.has(p.key)).length
   useEffect(() => { if (sel > papers.length && papers.length) setSel(1) }, [papers.length, sel])
   useEffect(() => { if (tab === 'search' && !log && rep?.status === 'done') get(`/api/projects/${pid}/reports/${rid}/searches`).then(setLog) }, [tab, log, rep?.status, pid, rid])
   if (error) return <Err msg={error} />
   if (!rep) return <Loading what="Loading report" />
-  const claims: any[] = res.claims || []
   const base = `/api/projects/${pid}/reports/${rid}`
   const open = (n: number) => { setSel(n); setTab('overview'); setTimeout(() => document.getElementById('evidence-pane')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 30) }
 
@@ -167,9 +202,11 @@ export default function ReportPage({ pid }: { pid: string }) {
 
       {rep.status === 'done' && (
         <>
-          <Hero res={res} />
-          {claims.length > 0 && <ClaimChips claims={claims} claim={claim} setClaim={setClaim} />}
+          <Hero res={res} now={now} hiddenCount={hiddenCount} onReset={clear} />
 
+          <div className={`rgrid${claims.length ? '' : ' solo'}`}>
+          {claims.length > 0 && <aside className="rside"><ClaimNav claims={claims} claim={claim} setClaim={setClaim} per={now.perClaim} base={baseScore.perClaim} /></aside>}
+          <div className="rmain">
           <div className="rtabs" role="tablist" aria-label="Report sections">
             {TABS.map((t) => (
               <button key={t.id} role="tab" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`panel-${t.id}`} tabIndex={tab === t.id ? 0 : -1}
@@ -186,17 +223,16 @@ export default function ReportPage({ pid }: { pid: string }) {
           <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="rpanel">
             {tab === 'overview' && (papers.length === 0 ? <p className="empty">No paper could be judged, so there is no evidence to map.</p> : (
               <div className="evgrid">
-                <Orbit papers={papers} claim={claim} selected={sel} onSelect={setSel} />
-                <div id="evidence-pane">{papers[sel - 1] && <PaperEvidence p={papers[sel - 1]} n={sel} claims={claims} claim={claim} total={papers.length} onStep={setSel} />}</div>
+                <Orbit papers={papers} claim={claim} selected={sel} onSelect={setSel} hidden={hidden} />
+                <div id="evidence-pane">{papers[sel - 1] && <PaperEvidence p={papers[sel - 1]} n={sel} claims={claims} claim={claim} total={papers.length} onStep={setSel}
+                  hidden={hidden.has(papers[sel - 1].key)} onToggle={toggle} />}</div>
               </div>))}
-            {tab === 'papers' && <PapersTab papers={papers} claims={claims} claim={claim} onOpen={open} />}
+            {tab === 'papers' && <PapersTab papers={papers} claims={claims} claim={claim} onOpen={open} hidden={hidden} onToggle={toggle} onReset={clear} />}
             {tab === 'matrix' && (
               <>
                 <p className="hint">Point at a cell to follow its row and column; select it to read the evidence. Select a claim to focus the whole report on it.</p>
-                <Heatmap claims={claims} papers={papers} onPick={open} claim={claim} setClaim={setClaim} />
-                <ul className="legend" aria-label="Legend">
-                  {(['anticipates', 'partial', 'related', 'unrelated', 'unsupported'] as const).map((l) => <li key={l}><Glyph label={l} />{LABEL_TEXT[l]}</li>)}
-                </ul>
+                <Heatmap claims={claims} papers={papers} onPick={open} claim={claim} setClaim={setClaim} hidden={hidden} />
+                <Legend />
               </>)}
             {tab === 'help' && (
               <>
@@ -224,6 +260,8 @@ export default function ReportPage({ pid }: { pid: string }) {
                   <p className="hint">Overlap = mean over claims of the strongest verified label (anticipates 1.0, partial 0.5, related 0.15). Only labels backed by a verified quote count. Result overlap: {res.overlap}.</p>
                 </details>
               </section>)}
+          </div>
+          </div>
           </div>
 
           <div className="row actionsbar">

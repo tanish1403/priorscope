@@ -2,11 +2,31 @@
 
 ## Unreleased
 
+### A clearer, more professional report
+- New look: a calm slate workspace with one teal accent, in light and dark. Colour is kept for meaning: red anticipates, amber partial overlap, indigo related only, grey unrelated. Numbers and paper and claim ids (P3, C2) are in monospace. One bundled font family (Instrument Sans) replaces the display font, and the gradients and glows are gone.
+- **Hide papers and see what overlap remains.** Hide any paper from the Papers list or beside its evidence. The overlap, each claim's score and the verdict are worked out again at once with the server's own rules (`frontend/src/whatif.ts` mirrors `pipeline/scoring.py`), and the verdict panel shows the before and after. Hidden papers are remembered per report in this browser; the saved report and its exports never change.
+- Claims are now a sidebar with a visible scrollbar, ‹ › buttons to step through them and each claim's overlap; on narrow windows it becomes a dropdown. The claims × papers grid can show every paper, not only the first 16.
+- Plain-language help: the verdict says what it means, **How the N% is worked out** explains the number, and the legend says what each label means.
+- Fixes: on phones the top bar no longer stretches while a page loads, and the stats fit two per row. Light and dark pass an axe WCAG 2 AA check on every report tab.
+
+### Fixed: checks failing with "Unexpected error: IntegrityError"
+- Databases created by an earlier version have a required `papers.venue` column that the current code didn't fill, so every new paper failed to save and every check failed while searching. `venue` is back on the paper model with an empty default, and existing databases work unchanged with no migration.
+- At startup, a warning is logged for any required database column that this version doesn't know about.
+- A crashed check's error now names the database constraint, for example `NOT NULL constraint failed: papers.venue`, instead of only the error type.
+
 ### Start from files
 - Drop files on the Desk, on **New idea**, on an idea's page or on **Your results**: PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), CSV/TSV, Python (`.py`), Jupyter (`.ipynb`), Markdown, LaTeX and text. Up to 8 files of 15 MB each are read in memory and never stored.
 - Code reads them with no new dependencies. Office files are read as zipped XML with size limits against zip bombs, and Python is parsed with `ast` and never run. Papers are split by section heading: abstract, introduction and method go to the idea, and experiments, results and tables go to results data. Code yields its concept from docstrings, comments, names, settings and the libraries it imports. Notebooks also give their printed results.
 - You review and edit both parts before saving. **Draft a short idea with the model** turns the material into problem, method, setting and what is new, and each line becomes a starting claim. If there is no model, or it fails, code picks the sentences instead.
 - A new idea can carry its starting claims and its first results entry ("From uploaded files"), so you don't add them separately.
+- Fixes after first use:
+  - CSV and text files saved by Excel in Windows-1252 are no longer garbled. UTF-16 is used only when the file starts with its byte-order mark.
+  - Empty files, and files with nothing readable in them, are reported instead of silently giving nothing.
+  - LaTeX: the preamble and formatting commands are removed, and `\title{…}` gives the suggested title.
+  - The suggested title skips arXiv stamps, DOIs, links and e-mail lines.
+  - Word: text in content controls is read, and text boxes are no longer read twice.
+  - Older Jupyter notebooks (format 3) are read.
+  - If the running server is older than the page, uploads now say to restart `priorscope serve`. Before, they showed "Method Not Allowed".
 - New routes: `GET /api/ingest/formats`, `POST /api/ingest` (multipart `files`) and `POST /api/ingest/draft`. They need a signed-in user and CSRF, and touch no project data. `POST /api/projects/quick` and `POST /api/projects/{pid}/ideas` accept optional `claims` and `results` (and `title` for quick).
 
 ### Sturdier with smaller models

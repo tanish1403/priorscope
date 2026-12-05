@@ -6,6 +6,9 @@ A claim's overlap = max weight over papers whose quote verified.
 Idea overlap = mean of claim overlaps (so one fully anticipated claim does not
 condemn an idea that has other new parts, but is still shown prominently).
 
+The report page repeats WEIGHTS, claim/idea overlap and verdict() in frontend/src/whatif.ts so a reader can hide
+papers and see the overlap that remains; change both together.
+
 Confidence is separate from overlap: it measures how much we can trust a
 "nothing found" result and is built from five bounded components.
 """

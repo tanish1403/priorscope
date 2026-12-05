@@ -56,8 +56,7 @@ export function Dropzone({ onRead, compact, label = 'Add files', hint }: {
       <svg className="dz-icon" viewBox="0 0 48 48" fill="none" aria-hidden="true">
         <rect x="7" y="9" width="24" height="31" rx="3" stroke="currentColor" strokeWidth="2" opacity=".45" />
         <rect x="15" y="5" width="24" height="31" rx="3" fill="var(--surface)" stroke="currentColor" strokeWidth="2" />
-        <path d="M27 27V15m0 0l-4.5 4.5M27 15l4.5 4.5" stroke="url(#dzg)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-        <defs><linearGradient id="dzg" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#5b2ee6" /><stop offset="1" stopColor="#f0436a" /></linearGradient></defs>
+        <path d="M27 27V15m0 0l-4.5 4.5M27 15l4.5 4.5" stroke="var(--action)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
       <div className="dz-text">
         <label htmlFor={id} className="dz-btn">{a.busy ? 'Reading…' : label}</label>
@@ -109,7 +108,7 @@ export function MaterialReview({ m, onApply, onDiscard, applyLabel = 'Use this',
 
       <div className="seg-tabs" role="tablist" aria-label="Read from your files">
         {want !== 'data' && <button role="tab" type="button" aria-selected={tab === 'idea'} onClick={() => setTab('idea')}>Idea <span className="count">{text.length.toLocaleString()} chars</span></button>}
-        {want !== 'idea' && <button role="tab" type="button" aria-selected={tab === 'data'} onClick={() => setTab('data')}>Results data <span className="count">{m.metrics.length} numbers</span></button>}
+        {want !== 'idea' && <button role="tab" type="button" aria-selected={tab === 'data'} onClick={() => setTab('data')}>Results data <span className="count">{m.metrics.length} number{m.metrics.length === 1 ? '' : 's'}</span></button>}
       </div>
       {tab === 'idea' && want !== 'data' && (
         <div role="tabpanel" className="mat-panel">
@@ -140,7 +139,7 @@ export function MaterialReview({ m, onApply, onDiscard, applyLabel = 'Use this',
           <textarea id={`${tid}-d`} className="code" value={data} onChange={(e) => setData(e.target.value)} maxLength={20000} style={{ minHeight: '10rem' }}
             placeholder="No results were found in these files. Paste or type them here." />
           {m.metrics.length > 0 && (
-            <details className="metricpeek"><summary>{m.metrics.length} numbers recognised</summary>
+            <details className="metricpeek"><summary>{m.metrics.length} number{m.metrics.length === 1 ? '' : 's'} recognised</summary>
               <div className="chips">{m.metrics.slice(0, 24).map((x, i) => <span key={i} className="chip mono">{x.name} <b>{x.raw}</b></span>)}</div>
             </details>)}
         </div>)}

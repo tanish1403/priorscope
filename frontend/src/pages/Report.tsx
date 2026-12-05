@@ -4,6 +4,7 @@ import { del, fmtDate, get, post, useLoad, usePoll } from '../api'
 import { ClaimNav, Heatmap, HideButton, Legend, Orbit, PaperEvidence, RANK, strongest } from '../Evidence'
 import { Score, score, useHidden } from '../whatif'
 import { Alternatives, Benchmarks, RelatedWork } from './Advice'
+import { ExportMenu, LiveBar, copyText } from '../extras'
 import { Badge, Confirm, Err, Gauge, Glyph, LABEL_TEXT, Loading, Note, Pipeline, ProjectCrumbs, VERDICT_COLOR, VERDICT_TITLE, useAction, useProject, useTitle } from '../ui'
 
 function expansionText(ex: any): string {
@@ -16,7 +17,7 @@ function expansionText(ex: any): string {
 
 const TABS = [
   { id: 'overview', label: 'Evidence map' }, { id: 'papers', label: 'Papers' }, { id: 'matrix', label: 'Claims × papers' },
-  { id: 'help', label: 'Next steps' }, { id: 'search', label: 'How it was searched' }] as const
+  { id: 'cite', label: 'Who to cite' }, { id: 'help', label: 'Next steps' }, { id: 'search', label: 'How it was searched' }] as const
 type Tab = typeof TABS[number]['id']
 
 /** What a verdict means for the person reading it, in one plain sentence. */
@@ -67,6 +68,50 @@ function Hero({ res, now, hiddenCount, onReset }: { res: any; now: Score; hidden
         <div><dt>sources answered</dt><dd className="num">{okSources}<small>/{Object.keys(res.source_status).length}</small></dd></div>
         {(res.coverage.papers_from_expansion ?? 0) > 0 && <div><dt>found via citations</dt><dd className="num">{res.coverage.papers_from_expansion}</dd></div>}
       </dl>
+    </section>
+  )
+}
+
+function CitePanel({ base, title }: { base: string; title: string }) {
+  const { data, error, loading } = useLoad(() => get(`${base}/citations`), [base])
+  const [off, setOff] = useState<Set<string>>(new Set()), [note, setNote] = useState('')
+  if (loading) return <Loading />
+  if (error || !data) return <Err msg={error} />
+  const groups: [string, string, any[]][] = [
+    ['must_cite', 'Cite and contrast', data.groups.must_cite], ['should_cite', 'Cite as related work', data.groups.should_cite],
+    ['background', 'Background you may want', data.groups.background]]
+  const keys: string[] = data.keys.filter((k: string) => !off.has(k))
+  const url = (fmt: string) => `/api/bibliography?format=${fmt}&` + keys.map((k) => 'key=' + encodeURIComponent(k)).join('&')
+  const flip = (k: string) => setOff((o) => { const n = new Set(o); n.has(k) ? n.delete(k) : n.add(k); return n })
+  return (
+    <section aria-labelledby="who">
+      <h2 id="who" className="sub">Who to cite</h2>
+      <p className="hint">{data.note}</p>
+      {data.keys.length === 0 && <p className="muted">No paper in this report is a strong citation candidate. Try <Link to={`/finder?q=${encodeURIComponent(title)}`}>Find papers</Link> for a wider search.</p>}
+      {groups.filter(([, , items]) => items.length).map(([g, label, items]) => (
+        <div key={g}>
+          <h4 style={{ margin: '.9rem 0 .3rem' }}>{label} <span className="muted small">({items.length})</span></h4>
+          <ul className="citelist">
+            {items.map((x: any) => (
+              <li key={x.key}>
+                <label><input type="checkbox" checked={!off.has(x.key)} onChange={() => flip(x.key)} />
+                  <span><strong>{x.title}</strong> <span className="muted">({x.year || 'n.d.'}{x.venue ? `, ${x.venue}` : ''})</span>
+                    {x.top_venue && <> <Badge kind="ok">★ listed venue</Badge></>}
+                    <br /><span className="small muted">{x.reason}</span></span></label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {data.keys.length > 0 && (
+        <div className="row" style={{ marginTop: '.8rem' }}>
+          <button onClick={async () => { setNote((await copyText(url('bibtex'))) ? `Copied BibTeX for ${keys.length} papers.` : 'Could not copy. Use Download.'); setTimeout(() => setNote(''), 2500) }} disabled={!keys.length}>Copy BibTeX</button>
+          {keys.length ? <a className="btn primary" href={url('bibtex')} download>Download .bib ({keys.length})</a> : null}
+          {keys.length ? <ExportMenu label="Other formats" items={[{ label: 'RIS', href: url('ris') }, { label: 'CSL-JSON', href: url('csl') }, { label: 'Plain list', href: url('text') }]} /> : null}
+          <Link className="btn" to={`/finder?q=${encodeURIComponent(title)}`}>Find more papers on this topic</Link>
+        </div>
+      )}
+      <p role="status" className="small" style={{ minHeight: '1.2em' }}>{note}</p>
     </section>
   )
 }
@@ -178,6 +223,7 @@ export default function ReportPage({ pid }: { pid: string }) {
             <a className="btn" href={`${base}/export?format=pdf`} download aria-label="Export PDF">PDF</a>
             <a className="btn" href={`${base}/export?format=md`} download aria-label="Export Markdown">Markdown</a>
             <a className="btn" href={`${base}/export?format=bibtex`} download aria-label="Export BibTeX">BibTeX</a>
+            <ExportMenu label="More" items={[{ label: 'Shareable web page (.html)', href: `${base}/export?format=html` }, { label: 'References as RIS', href: `${base}/export?format=ris` }, { label: 'References as CSL-JSON', href: `${base}/export?format=csl` }, { label: 'Plain reference list', href: `${base}/export?format=text` }]} />
           </div>
         )}
       </div>
@@ -185,6 +231,7 @@ export default function ReportPage({ pid }: { pid: string }) {
       {active && (
         <div className="card running" aria-live="polite">
           <Pipeline progress={rep.progress} status={rep.status} />
+          <LiveBar progress={rep.progress} active={!!active} />
           <p style={{ margin: '.2rem 0' }}><Badge kind="info">{rep.status === 'queued' ? 'Queued' : 'Running'}</Badge> {rep.progress || 'Starting'}</p>
           <p className="hint">This can take several minutes on a local model. You can leave this page; the check keeps going.</p>
           <button onClick={() => a.run(async () => { await post(`${base}/cancel`); reload() })}>Cancel check</button>
@@ -234,6 +281,7 @@ export default function ReportPage({ pid }: { pid: string }) {
                 <Heatmap claims={claims} papers={papers} onPick={open} claim={claim} setClaim={setClaim} hidden={hidden} />
                 <Legend />
               </>)}
+            {tab === 'cite' && <CitePanel base={base} title={rep.idea?.title || ''} />}
             {tab === 'help' && (
               <>
                 <Alternatives pid={pid} rid={rid} res={res} reload={reload} />

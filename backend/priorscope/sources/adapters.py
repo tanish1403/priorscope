@@ -45,7 +45,8 @@ class ArXiv(Source):
                 authors=[_ws(a.findtext("a:name", namespaces=_NS)) for a in e.findall("a:author", _NS)],
                 year=int(published[:4]) if published[:4].isdigit() else None,
                 abstract=_ws(e.findtext("a:summary", namespaces=_NS)),
-                url=f"https://arxiv.org/abs/{aid}", pdf_url=pdf or f"https://arxiv.org/pdf/{aid}"))
+                url=f"https://arxiv.org/abs/{aid}", pdf_url=pdf or f"https://arxiv.org/pdf/{aid}",
+                venue=_ws(e.findtext("ax:journal_ref", namespaces=_NS))))
         return out
 
 
@@ -58,7 +59,7 @@ class Crossref(Source):
 
     def search(self, query, limit=20):
         params = {"query.bibliographic": query, "rows": limit,
-                  "select": "DOI,title,author,issued,abstract,URL,is-referenced-by-count"}
+                  "select": "DOI,title,author,issued,abstract,URL,is-referenced-by-count,container-title"}
         if self.contact_email:
             params["mailto"] = self.contact_email
         r = self.get("https://api.crossref.org/works", params)
@@ -75,7 +76,8 @@ class Crossref(Source):
                 authors=[_ws(f"{a.get('given', '')} {a.get('family', '')}") for a in it.get("author", [])],
                 year=parts[0] if parts and isinstance(parts[0], int) else None,
                 abstract=_ws(abstract), url=it.get("URL", ""),
-                citations=it.get("is-referenced-by-count")))
+                citations=it.get("is-referenced-by-count"),
+                venue=_ws((it.get("container-title") or [""])[0])))
         return out
 
 
@@ -113,7 +115,8 @@ class OpenAlex(Source):
                 authors=[a.get("author", {}).get("display_name", "") for a in w.get("authorships", [])][:12],
                 year=w.get("publication_year"), abstract=_uninvert(w.get("abstract_inverted_index")),
                 url=w.get("doi") or loc.get("landing_page_url") or w.get("id", ""),
-                pdf_url=loc.get("pdf_url") or "", citations=w.get("cited_by_count")))
+                pdf_url=loc.get("pdf_url") or "", citations=w.get("cited_by_count"),
+                venue=_ws((loc.get("source") or {}).get("display_name"))))
         return out
 
 
@@ -123,7 +126,7 @@ class SemanticScholar(Source):
     def interval(self):
         return TERMS["semanticscholar"]["min_interval"]
 
-    FIELDS = "title,abstract,year,authors,externalIds,citationCount,url,openAccessPdf"
+    FIELDS = "title,abstract,year,authors,externalIds,citationCount,url,openAccessPdf,venue"
     GRAPH = "https://api.semanticscholar.org/graph/v1/paper"
 
     def _headers(self) -> dict:
@@ -153,7 +156,8 @@ class SemanticScholar(Source):
             arxiv_id=ext.get("ArXiv", "") or "", title=_ws(p["title"]),
             authors=[a.get("name", "") for a in p.get("authors", []) or []][:12], year=p.get("year"),
             abstract=_ws(p.get("abstract")), url=p.get("url", "") or "",
-            pdf_url=(p.get("openAccessPdf") or {}).get("url", "") or "", citations=p.get("citationCount"))
+            pdf_url=(p.get("openAccessPdf") or {}).get("url", "") or "", citations=p.get("citationCount"),
+            venue=_ws(p.get("venue")))
 
 
 SOURCES = {"arxiv": ArXiv, "crossref": Crossref, "openalex": OpenAlex,

@@ -143,3 +143,62 @@ def test_overview_and_quick_idea_are_private_per_user(alice, bob, net):
     other = bob.req("GET", "/api/projects/overview").json()
     assert other["projects"] == 0 and other["recent"] == []         # nothing of alice's leaks to bob
     assert alice.req("POST", "/api/projects/quick", json={"text": "short"}).status_code == 422
+
+
+def test_html_export_is_self_contained_and_escaped(alice):
+    pid, iid = make_idea(alice)
+    claims(alice, pid, iid)
+    rep = check(alice, pid, iid)
+    r = alice.req("GET", f"/api/projects/{pid}/reports/{rep['id']}/export", params={"format": "html"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "not proof of novelty" in r.text and "Radar Guided Depth" in r.text
+    assert "<script" not in r.text and "src=" not in r.text
+    from priorscope.api.pdfexport import report_html
+    res = {"statement": "<img src=x onerror=alert(1)> not proof of novelty", "confidence": {"level": "low", "reasons": []},
+           "claims": [], "papers": [{"title": "T", "year": 2020, "authors": [], "url": "javascript:alert(1)", "weight": 1,
+                                     "judgements": []}], "queries": ["q"], "dropped_quotes": 0}
+    html = report_html(1, res, {}).decode()
+    assert "<img" not in html and "javascript:" not in html
+
+
+def test_merge_ideas(alice, bob):
+    pid, a = make_idea(alice)
+    claims(alice, pid, a)
+    b = alice.req("POST", f"/api/projects/{pid}/ideas", json={"title": "Second", "text": "Use event cameras to estimate depth at night with radar."}).json()["id"]
+    alice.req("PUT", f"/api/projects/{pid}/ideas/{b}/versions/1/claims", json={"claims": [
+        {"kind": "method", "text": "event cameras"}, {"kind": "method", "text": "Radar guided depth estimation"}]})
+    r = alice.req("POST", f"/api/projects/{pid}/ideas/merge", json={"idea_ids": [a, b]})
+    assert r.status_code == 200, r.text
+    m = r.json()
+    assert m["merged_from"] and 0 < m["overlaps"][0]["shared_terms"] < 1 and not m["model_written"]
+    texts = [c["text"] for c in m["version"]["claims"]]
+    assert "event cameras" in texts and len(texts) == len(set(t.lower() for t in texts))
+    assert [c["id"] for c in m["version"]["claims"]] == [f"C{i}" for i in range(1, len(texts) + 1)]
+    assert "Second" in m["version"]["text"]
+    ms = alice.req("POST", f"/api/projects/{pid}/ideas/merge", json={"idea_ids": [a, b], "style": "model"})
+    assert ms.status_code == 200 and ms.json()["model_written"] in (True, False)
+    assert alice.req("POST", f"/api/projects/{pid}/ideas/merge", json={"idea_ids": [a, a]}).status_code == 422
+    assert alice.req("POST", f"/api/projects/{pid}/ideas/merge", json={"idea_ids": [a, 99999]}).status_code == 404
+    assert alice.req("POST", f"/api/projects/{pid}/ideas/merge", json={"idea_ids": [a]}).status_code == 422
+    assert bob.req("POST", f"/api/projects/{pid}/ideas/merge", json={"idea_ids": [a, b]}).status_code == 404   # isolation
+
+
+def test_lone_surrogates_in_paper_text_do_not_crash_a_check(alice, net, monkeypatch):
+    """Regression: a source returned half of a surrogate pair (U+D835) and the whole report crashed on save."""
+    from priorscope.db import clean_obj, clean_text
+    assert clean_text("a\ud835b") == "a�b" and clean_text("𝑥") == "\U0001d465"   # lone half replaced, valid pair kept
+    assert clean_obj({"k\ud835": ["x\ud835"]}) == {"k�": ["x�"]}
+    from priorscope.sources import adapters
+    orig = adapters.ArXiv.search
+
+    def dirty(self, *a, **k):
+        recs = orig(self, *a, **k)
+        for r in recs:
+            r.title += " \ud835"
+            r.abstract += " energy \ud835 term \ud835"
+        return recs
+    monkeypatch.setattr(adapters.ArXiv, "search", dirty)
+    pid, iid = make_idea(alice)
+    claims(alice, pid, iid)
+    rep = check(alice, pid, iid)
+    assert rep["status"] == "done", rep.get("error")

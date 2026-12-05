@@ -4,7 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -20,8 +20,10 @@ router = APIRouter(tags=["modes"])
 
 
 class RunIn(BaseModel):
-    kind: str = Field(pattern="^(solver|researcher)$")
+    kind: str = Field(pattern="^(solver|researcher|pipeline)$")
     topic: str = Field(min_length=10, max_length=6000)
+    parts: list[str] | None = Field(default=None, max_length=10)      # stages, for kind=pipeline
+    preset: str | None = None
 
 
 class AdvanceIn(BaseModel):
@@ -36,12 +38,18 @@ def _run_in(db, p: Project, rid: int) -> Run:
 
 
 def _out(r: Run) -> dict:
-    steps = engine.STEPS[r.kind]
+    steps = engine.steps_for(r.kind, r.state or {})
     return {"id": r.id, "kind": r.kind, "topic": r.topic, "step": r.step, "status": r.status,
             "steps": [{"name": s, "label": engine.LABELS[s], "done": s in (r.state or {}) and s != "error"}
                       for s in steps],
             "state": r.state, "created_at": r.created_at.isoformat(), "updated_at": r.updated_at.isoformat(),
             "can_go_back": bool(r.history) and r.status != "running"}
+
+
+@router.get("/api/pipeline-options")
+def pipeline_options(ctx: Auth):
+    return {"stages": [{"name": x, "label": engine.LABELS[x], "needs": sorted(engine.NEEDS.get(x, []))} for x in engine.ORDER],
+            "presets": engine.PRESETS}
 
 
 @router.get("/api/projects/{pid}/runs")
@@ -53,8 +61,16 @@ def list_runs(p: Proj, db: DB):
 
 @router.post("/api/projects/{pid}/runs")
 def create_run(b: RunIn, p: Proj, db: DB):
-    r = Run(project_id=p.id, kind=b.kind, topic=b.topic, step=engine.STEPS[b.kind][0], status="awaiting_approval",
-            state={}, history=[])
+    state: dict = {}
+    if b.kind == "pipeline":
+        parts = engine.PRESETS.get(b.preset or "") or b.parts or []
+        try:
+            state["plan"] = engine.validate_plan(parts)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+    steps = engine.steps_for(b.kind, state)
+    r = Run(project_id=p.id, kind=b.kind, topic=b.topic, step=steps[0], status="awaiting_approval",
+            state=state, history=[])
     db.add(r)
     p.updated_at = now()
     db.commit()
@@ -168,6 +184,48 @@ def advance(rid: int, b: AdvanceIn, request: Request, p: Proj, ctx: Auth, db: DB
     audit(db, ctx.user.id, "run_step", f"run {r.id} step {r.step}")
     st.pool.submit(engine.execute, env, r.id)
     return _out(r)
+
+
+def _md(r: Run) -> str:
+    st = r.state or {}
+    L = [f"# Priorscope run {r.id}", "", f"**Topic:** {r.topic}", "",
+         "_Model-written parts are marked. Quotes and numbers shown were checked by code._", ""]
+    if "decompose" in st:
+        L += ["## Sub-tasks and queries", ""] + [f"- {q}" for q in st["decompose"].get("queries", [])] + [""]
+    if "search" in st:
+        L += [f"## Literature ({len(st['search']['papers'])} papers kept)", ""]
+        L += [f"- {x['title']} ({x.get('year') or '?'}) {x.get('url') or ''}" for x in st["search"]["papers"][:15]] + [""]
+    if "approaches" in st:
+        L += ["## Known approaches, ranked by computed score", ""]
+        for a in st["approaches"]["approaches"]:
+            L += [f"### {a['name']} (score {a['score']})", a["description"], ""]
+            L += [f"- {x['text']} > \"{x['quote']}\" (verified, {x['paper_title']})" for x in a["results"]] + [""]
+    if "map_field" in st:
+        m = st["map_field"]
+        L += ["## Field map (model-written)", ""] + [f"- **{t['name']}**: {t['summary']}" for t in m["themes"]]
+        L += ["", "Open problems:"] + [f"- {o}" for o in m["open_problems"]] + [""]
+    if "directions" in st:
+        L += ["## Candidate directions (not verified)", ""] + [f"- **{d['title']}**: {d['idea']}" for d in st["directions"]["directions"]] + [""]
+    if "novelty" in st:
+        L += ["## Novelty checks", ""] + [f"- {i['title']}: report {i['report_id']}" for i in st["novelty"]["items"]] + [""]
+    nb = st.get("baseline") or st.get("design")
+    if nb:
+        L += [f"## Notebook: {nb['title']}", "", f"Executed: {'yes' if (st.get('run') or {}).get('ok') else 'no'}", ""]
+    if "review" in st and st["review"].get("summary"):
+        L += ["## Interpretation of the real output (model-written)", "", st["review"]["summary"], "", st["review"]["note"], ""]
+    L += ["This is evidence gathered for you to judge. It is not proof of novelty."]
+    return "\n".join(L) + "\n"
+
+
+@router.get("/api/projects/{pid}/runs/{rid}/export")
+def export_run(rid: int, p: Proj, db: DB, format: str = "md"):
+    r = _run_in(db, p, rid)
+    if format != "md":
+        from .library import format_response
+        keys = [x["key"] for x in (r.state or {}).get("search", {}).get("papers", [])]
+        return format_response(db, keys, format, f"run-{r.id}-references")
+    return PlainTextResponse(_md(r), media_type="text/markdown", headers={
+        "Content-Disposition": f'attachment; filename="run-{r.id}.md"'})
 
 
 @router.post("/api/projects/{pid}/runs/{rid}/back")

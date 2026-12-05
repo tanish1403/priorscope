@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { del, get, post, useLoad, usePoll } from '../api'
+import { ExportMenu } from '../extras'
 import { Badge, Err, Loading, Meter, Note, ProjectCrumbs, useAction, useProject, useTitle } from '../ui'
+
+const KIND_NAME: Record<string, string> = { solver: 'Solver', researcher: 'Researcher', pipeline: 'Pipeline' }
 
 const WHAT_NEXT: Record<string, string> = {
   decompose: 'The model restates your problem, splits it into sub-tasks and writes search queries. Nothing is searched yet.',
@@ -18,8 +21,8 @@ const WHAT_NEXT: Record<string, string> = {
 
 function Papers({ rows }: { rows: any[] }) {
   return (
-    <table><thead><tr><th>Paper</th><th>Year</th><th>Cited</th><th>Source</th><th>Relevance</th></tr></thead><tbody>
-      {rows.slice(0, 40).map((p) => <tr key={p.key}><td>{p.url ? <a href={p.url} target="_blank" rel="noreferrer noopener">{p.title}</a> : p.title}</td><td>{p.year}</td><td>{p.citations ?? ''}</td><td>{p.source}</td><td style={{ minWidth: '6rem' }}><Meter value={p.relevance} label="Relevance" /></td></tr>)}
+    <table><thead><tr><th>Paper</th><th>Year</th><th>Cited</th><th>Venue</th><th>Relevance</th></tr></thead><tbody>
+      {rows.slice(0, 40).map((p) => <tr key={p.key}><td>{p.url ? <a href={p.url} target="_blank" rel="noreferrer noopener">{p.title}</a> : p.title}</td><td>{p.year}</td><td>{p.citations ?? ''}</td><td>{p.top_venue ? <Badge kind="ok">★ {p.venue.length > 34 ? p.venue.slice(0, 33) + '…' : p.venue}</Badge> : (p.venue || p.source)}</td><td style={{ minWidth: '6rem' }}><Meter value={p.relevance} label="Relevance" /></td></tr>)}
     </tbody></table>
   )
 }
@@ -73,7 +76,7 @@ export default function RunPage({ pid }: { pid: string }) {
   const running = run?.status === 'running'
   usePoll(reload, 1500, !!running)
   const proj = useProject()
-  useTitle(run && (run.kind === 'solver' ? 'Solver run' : 'Researcher run'), proj.name)
+  useTitle(run && `${KIND_NAME[run.kind] || run.kind} run`, proj.name)
   const st = run?.state || {}
   const nbKey = st.baseline ? 'baseline' : 'design'
   useEffect(() => {
@@ -98,8 +101,8 @@ export default function RunPage({ pid }: { pid: string }) {
 
   return (
     <>
-      <ProjectCrumbs tail={[{ to: `/p/${pid}/runs`, label: 'Runs' }, { label: run.kind === 'solver' ? 'Solver run' : 'Researcher run' }]} />
-      <h1 className="pagetitle">{run.kind === 'solver' ? 'Solver' : 'Researcher'}: {run.topic.slice(0, 90)}{run.topic.length > 90 ? '…' : ''}</h1>
+      <ProjectCrumbs tail={[{ to: `/p/${pid}/runs`, label: 'Runs' }, { label: `${KIND_NAME[run.kind] || run.kind} run` }]} />
+      <h1 className="pagetitle">{KIND_NAME[run.kind] || run.kind}: {run.topic.slice(0, 90)}{run.topic.length > 90 ? '…' : ''}</h1>
       <ol className="steps" aria-label="Steps">
         {run.steps.map((s: any) => <li key={s.name} className={s.done ? 'done' : s.name === run.step && run.status !== 'done' ? 'cur' : ''} aria-current={s.name === run.step && run.status !== 'done' ? 'step' : undefined}>{s.label}{s.done ? ' ✓' : ''}</li>)}
       </ol>
@@ -132,7 +135,13 @@ export default function RunPage({ pid }: { pid: string }) {
       )}
       {running && <div className="card" aria-live="polite"><Badge kind="info">Running</Badge> {label}… <span className="muted">This page updates by itself.</span></div>}
 
-      <h2>Results so far</h2>
+      <div className="topline" style={{ marginTop: '1.6rem' }}>
+        <h2 style={{ margin: 0 }}>Results so far</h2>
+        <div className="row">
+          {doneSteps.length > 0 && <a className="btn" href={`${base}/export`} download>Export run as Markdown</a>}
+          {run.state?.search && <ExportMenu label="Papers found" items={[{ label: 'BibTeX', href: `${base}/export?format=bibtex` }, { label: 'RIS', href: `${base}/export?format=ris` }, { label: 'CSL-JSON', href: `${base}/export?format=csl` }]} />}
+        </div>
+      </div>
       {doneSteps.length === 0 && <p className="muted">Nothing yet. Approve the first step above.</p>}
       {[...doneSteps].reverse().map((s: any, i: number) => (
         <details key={s.name} className="card" open={i === 0}><summary>{s.label}</summary><Artifact name={s.name} v={st[s.name]} pid={pid} /></details>

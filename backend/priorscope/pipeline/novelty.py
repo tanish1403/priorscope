@@ -277,7 +277,7 @@ def upsert_paper(db, rec: PaperRec) -> Paper:
     if p is None:
         p = Paper(key=key, source=rec.source, external_id=rec.external_id, doi=rec.doi,
                   arxiv_id=rec.arxiv_id, title=rec.title, authors=rec.authors, year=rec.year,
-                  abstract=rec.abstract, url=rec.url, pdf_url=rec.pdf_url, citations=rec.citations)
+                  abstract=rec.abstract, url=rec.url, pdf_url=rec.pdf_url, citations=rec.citations, venue=rec.venue)
         try:
             with db.begin_nested():
                 db.add(p)
@@ -294,6 +294,7 @@ def upsert_paper(db, rec: PaperRec) -> Paper:
     p.arxiv_id = p.arxiv_id or rec.arxiv_id
     p.pdf_url = p.pdf_url or rec.pdf_url
     p.url = p.url or rec.url
+    p.venue = p.venue or rec.venue
     if rec.citations is not None:
         p.citations = max(p.citations or 0, rec.citations)
     db.flush()
@@ -500,6 +501,7 @@ def run_novelty(sm: sessionmaker, report_id: int, *, judge, embedder, sources: l
                     "year": p.year, "url": p.url, "source": p.source, "citations": p.citations,
                     "has_full_text": bool(p.full_text), "judgements": out_js, "weight": weight,
                     "via_citations": p.key in expanded_keys,
+                    "venue": p.venue or "", "doi": p.doi or "", "arxiv_id": p.arxiv_id or "",
                     "relevance": round(scores[with_text.index(p)], 3)})
 
             # ---- score (all arithmetic here)

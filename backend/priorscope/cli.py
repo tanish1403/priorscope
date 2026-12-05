@@ -1,7 +1,8 @@
-"""Command line: serve, create-admin, doctor, backup, restore, sandbox-install, uninstall."""
+"""Command line: serve, create-admin, reset-password, list-users, doctor, backup, restore, sandbox-install, uninstall."""
 from __future__ import annotations
 
 import argparse
+import re
 import getpass
 import json
 import shutil
@@ -32,6 +33,8 @@ def cmd_serve(args) -> int:
         s.host = args.host
     if args.port:
         s.port = args.port
+    if args.open_signup:
+        s.open_signup = True
     if s.host not in ("127.0.0.1", "localhost", "::1"):
         print(f"WARNING: binding to {s.host} exposes Priorscope to your network. "
               "It is designed for 127.0.0.1 only.", file=sys.stderr)
@@ -50,11 +53,58 @@ def cmd_serve(args) -> int:
     return 0
 
 
+def cmd_reset_password(args) -> int:
+    """Set a new password for an existing account. Works from the terminal of the computer that holds the data."""
+    s = _settings(args)
+    engine = make_engine(s.db_path)
+    sm = make_sessionmaker(engine)
+    try:
+        with sm() as db:
+            users = db.query(User).order_by(User.id).all()
+            if not users:
+                print("No accounts yet. Run priorscope serve and create the first one in the browser.", file=sys.stderr)
+                return 2
+            name = args.username or (users[0].username if len(users) == 1 else input("Username (" + ", ".join(u.username for u in users) + "): ").strip())
+            u = next((x for x in users if x.username == name), None)
+            if u is None:
+                print(f"No account named '{name}'. Accounts here: {', '.join(x.username for x in users)}", file=sys.stderr)
+                return 2
+            pw = args.password or getpass.getpass(f"New password for {u.username} (min 10 chars): ")
+            err = security.check_password_policy(pw)
+            if err:
+                print(err, file=sys.stderr)
+                return 2
+            u.password_hash = security.hash_password(pw)
+            db.commit()
+            security.destroy_user_sessions(db, u.id)
+            print(f"Password changed for '{u.username}'. Sign in with it now.")
+    finally:
+        engine.dispose()
+    return 0
+
+
+def cmd_list_users(args) -> int:
+    s = _settings(args)
+    engine = make_engine(s.db_path)
+    sm = make_sessionmaker(engine)
+    try:
+        with sm() as db:
+            users = db.query(User).order_by(User.id).all()
+            print(f"Data folder: {s.data_dir}")
+            print("\n".join(f"  {u.username}{'  (administrator)' if u.is_admin else ''}" for u in users) or "  (no accounts yet)")
+    finally:
+        engine.dispose()
+    return 0
+
+
 def cmd_create_admin(args) -> int:
     s = _settings(args)
     engine = make_engine(s.db_path)
     sm = make_sessionmaker(engine)
     name = args.username or input("Admin username: ").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]{3,64}", name):
+        print("Usernames need 3 to 64 letters, digits, dots, dashes or underscores (otherwise the sign-in form rejects them).", file=sys.stderr)
+        return 2
     pw = args.password or getpass.getpass("Password (min 10 chars): ")
     err = security.check_password_policy(pw)
     if err:
@@ -229,11 +279,16 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("serve", help="start the app")
     sp.add_argument("--host"); sp.add_argument("--port", type=int)
     sp.add_argument("--no-open", action="store_true", help="do not open the browser automatically")
+    sp.add_argument("--open-signup", action="store_true", help="let people create their own (non-admin) accounts on the sign-in page")
     sp.add_argument("--open", action="store_true", help=argparse.SUPPRESS)   # old spelling; opening is now the default
     sp.set_defaults(fn=cmd_serve)
     sp = sub.add_parser("create-admin", help="create an administrator account")
     sp.add_argument("--username"); sp.add_argument("--password")
     sp.set_defaults(fn=cmd_create_admin)
+    sp = sub.add_parser("reset-password", help="set a new password for an account (forgot it?)")
+    sp.add_argument("--username"); sp.add_argument("--password")
+    sp.set_defaults(fn=cmd_reset_password)
+    sub.add_parser("list-users", help="show which accounts exist in this data folder").set_defaults(fn=cmd_list_users)
     sub.add_parser("doctor", help="diagnose problems and say how to fix them").set_defaults(fn=cmd_doctor)
     sp = sub.add_parser("backup", help="write a backup zip")
     sp.add_argument("--out"); sp.set_defaults(fn=cmd_backup)

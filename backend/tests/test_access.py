@@ -9,7 +9,7 @@ from priorscope.api.app import create_app
 
 from .test_e2e import User, app, bob, alice, net, make_idea, wait_report  # noqa: F401
 
-PUBLIC = {("GET", "/api/auth/status"), ("POST", "/api/auth/setup"), ("POST", "/api/auth/login"),
+PUBLIC = {("GET", "/api/auth/status"), ("POST", "/api/auth/setup"), ("POST", "/api/auth/login"), ("POST", "/api/auth/signup"),
           ("GET", "/api/health")}
 
 

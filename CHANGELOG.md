@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Merged with 0.1.5 from GitHub
+- This copy (0.1.4 plus the work below) and the 0.1.5 release on GitHub were combined. Everything listed under 0.1.5 is included, except its claims graph map and Suggest differentiators, which the new evidence map and Better directions replace. Who to cite is a report tab; the extra export formats are under Download, More.
+
 ### A clearer, more professional report
 - New look: a calm slate workspace with one teal accent, in light and dark. Colour is kept for meaning: red anticipates, amber partial overlap, indigo related only, grey unrelated. Numbers and paper and claim ids (P3, C2) are in monospace. One bundled font family (Instrument Sans) replaces the display font, and the gradients and glows are gone.
 - **Hide papers and see what overlap remains.** Hide any paper from the Papers list or beside its evidence. The overlap, each claim's score and the verdict are worked out again at once with the server's own rules (`frontend/src/whatif.ts` mirrors `pipeline/scoring.py`), and the verdict panel shows the before and after. Hidden papers are remembered per report in this browser; the saved report and its exports never change.
@@ -60,6 +63,19 @@
 - The browser tab title names the page you are on, a new page opens at the top with keyboard focus in its content, and **Ctrl + Enter** (or Cmd + Enter) starts a check from the Desk.
 - Deleting a note now asks first. Project Delete buttons are quieter until you point at them.
 - Checked with axe-core (WCAG 2 A/AA and best practices) on the Desk, Projects, idea, report, run and notes pages, in light and dark themes and at phone width: no violations.
+
+## 0.1.5 (2026-11-07)
+- **Find papers**: search any topic across your enabled sources, merged and ranked by a visible formula, with venue shown and a star for venues on a built-in list of widely recognised journals and conferences (not an official ranking). Filters, year chart, sorting, selection.
+- **References**: BibTeX (proper entry types, escaping, unique keys), RIS, CSL-JSON and plain lists for any selection, report or run. Venue is now stored for papers from all four sources (older databases are upgraded automatically).
+- **Who to cite** on every report, with a reason for each paper.
+- **Pipelines**: chain Solver and Researcher stages in any valid combination, with a stage builder that adds and removes dependencies for you and a combined Markdown export.
+- **Evidence map** (claims and papers as a graph, keyboard accessible), live progress bar with elapsed time, **Ctrl K command palette**, shareable single-file HTML report, export menus.
+- **Fix: a check crashed with `UnicodeEncodeError ... surrogates not allowed`.** Some papers' text contains half of a Unicode character pair (typically maths letters), which cannot be stored. All text and JSON is now cleaned on its way into the database (valid pairs kept, a lone half becomes U+FFFD). Press Retry on a report that crashed this way.
+- Version number now reads 0.1.5.
+- Sign-in help: the screen now explains why there is no Create account button once the first account exists. New `priorscope reset-password` and `priorscope list-users`, opt-in `priorscope serve --open-signup` (normal accounts only, off by default). `create-admin` now rejects usernames the sign-in form could not accept.
+- **Merge ideas**: combine two to six ideas into a new one (claims unioned and de-duplicated, pairwise wording overlap computed by code, optional model rewording that cannot add content). `POST /api/projects/{id}/ideas/merge`.
+- Run papers show venue with a star for listed venues.
+- New endpoints: `POST /api/discover`, `GET /api/bibliography`, `GET /api/projects/{id}/reports/{id}/citations`, `GET /api/pipeline-options`; report export formats `html`, `ris`, `csl`, `text`.
 
 ## 0.1.4 (2026-11-06)
 - `priorscope serve` is now the single command to start the app, from any folder. The installer installs it as a normal command (`uv tool`), `serve` opens your browser by default, and data lives in your user folder (an existing `./data` is still used).

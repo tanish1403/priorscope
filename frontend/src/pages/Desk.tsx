@@ -35,7 +35,7 @@ export default function Desk() {
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.currentTarget.form?.requestSubmit() } }}
             placeholder="For example: detect hairline cracks in concrete bridge decks by fusing dawn thermal images with RGB images, using a small vision transformer." />
           <div className="bar">
-            <span className="hint" id="q-hint">You review the claims before anything is searched. <span className="kbdhint">Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to start.</span></span>
+            <span className="hint" id="q-hint">You review the claims before anything is searched, or <Link to="/finder">find papers on a topic</Link>. <span className="kbdhint">Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to start.</span></span>
             <button className="primary" disabled={a.busy || text.trim().length < 10}>{a.busy ? 'Saving…' : 'Start a check'}</button>
           </div>
           {extra && (extra.claims.length > 0 || extra.results) && (

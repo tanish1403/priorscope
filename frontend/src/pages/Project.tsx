@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, del, fmtDate, get, patch, post, useLoad } from '../api'
-import { Badge, Confirm, Crumbs, Err, Loading, ProjectCtx, Tabs, CONF_KIND, VERDICT_KIND, useAction, useTitle } from '../ui'
+import { Badge, Confirm, Crumbs, Err, Loading, Note, ProjectCtx, Tabs, CONF_KIND, VERDICT_KIND, useAction, useTitle } from '../ui'
 import IdeaPage from './Idea'
 import { Applied, Dropzone, Material, MaterialReview } from '../Material'
 import ReportPage from './Report'
@@ -13,7 +13,9 @@ function Ideas({ pid }: { pid: string }) {
   const { data, error, loading, reload } = useLoad(() => get(`/api/projects/${pid}/ideas`), [pid])
   const [title, setTitle] = useState(''), [text, setText] = useState('')
   const [mat, setMat] = useState<Material | null>(null), [extra, setExtra] = useState<Applied | null>(null)
-  const a = useAction(), nav = useNavigate()
+  const [pick, setPick] = useState<number[]>([]), [style, setStyle] = useState('join'), [merged, setMerged] = useState<any>(null)
+  const a = useAction(), nav = useNavigate(), m = useAction()
+  const flip = (id: number) => setPick((x) => (x.includes(id) ? x.filter((y) => y !== id) : x.length < 6 ? [...x, id] : x))
   return (
     <div className="two">
       <section className="card" aria-labelledby="ni">
@@ -39,10 +41,31 @@ function Ideas({ pid }: { pid: string }) {
         <h2 id="yi" style={{ marginTop: 0 }}>Ideas</h2>
         {loading && <Loading />}<Err msg={error} />
         {data?.length === 0 && <p className="muted">No ideas yet.</p>}
+        {data && data.length >= 2 && <p className="hint">Tick two or more ideas to merge them into one.</p>}
+        {pick.length >= 2 && (
+          <div className="selbar" role="region" aria-label="Merge ideas">
+            <span><strong>{pick.length}</strong> selected</span>
+            <label className="inline"><input type="radio" name="ms" checked={style === 'join'} onChange={() => setStyle('join')} /> Join as written</label>
+            <label className="inline"><input type="radio" name="ms" checked={style === 'model'} onChange={() => setStyle('model')} /> Let my model reword them</label>
+            <span className="grow" />
+            <button className="primary" disabled={m.busy} onClick={() => m.run(async () => { setMerged(await post(`/api/projects/${pid}/ideas/merge`, { idea_ids: pick, style })); setPick([]); reload() })}>Merge ideas</button>
+          </div>
+        )}
+        <Err msg={m.error} />
+        {merged && (
+          <Note kind="ok" title={`Created “${merged.title}”.`}>
+            {merged.note} {merged.claims_kept ? `${merged.claims_kept} claim${merged.claims_kept === 1 ? '' : 's'} carried over, duplicates removed.` : 'The ideas had no saved claims yet: extract them on the next page.'}{' '}
+            {merged.overlaps.map((o: any) => `${o.a} and ${o.b} share ${Math.round(o.shared_terms * 100)}% of their wording.`).join(' ')}{' '}
+            <Link to={`/p/${pid}/idea/${merged.id}`}>Open the merged idea</Link>
+          </Note>
+        )}
         {data?.map((i: any) => (
-          <article key={i.id} className="card flat">
+          <article key={i.id} className="card flat" style={{ display: 'flex', gap: '.7rem', alignItems: 'flex-start' }}>
+            <label className="pick"><input type="checkbox" checked={pick.includes(i.id)} onChange={() => flip(i.id)} /><span className="sr">Select {i.title} for merging</span></label>
+            <div>
             <h3 style={{ margin: 0 }}><Link to={`/p/${pid}/idea/${i.id}`}>{i.title}</Link></h3>
             <p className="small muted" style={{ margin: 0 }}>{i.latest_version} version{i.latest_version === 1 ? '' : 's'} · created {fmtDate(i.created_at)}</p>
+            </div>
           </article>
         ))}
         {data && <button className="small" onClick={reload}>Refresh</button>}
@@ -51,25 +74,86 @@ function Ideas({ pid }: { pid: string }) {
   )
 }
 
+const SHORT: Record<string, string> = { decompose: 'Plan queries', search: 'Search papers', approaches: 'Rank known approaches', baseline: 'Baseline notebook',
+  map_field: 'Map the field', directions: 'New directions', novelty: 'Novelty check', design: 'Design experiment', run: 'Run in sandbox', review: 'Interpret results' }
+const PLANS: { id: string; title: string; text: string; kind: string; parts?: string[]; preset?: string }[] = [
+  { id: 'solver', title: 'Solve a problem', text: 'Find the best known approaches, ranked, with baseline code.', kind: 'solver', parts: ['decompose', 'search', 'approaches', 'baseline', 'run', 'review'] },
+  { id: 'researcher', title: 'Find something new', text: 'Map the field, propose directions, novelty-check them, design an experiment.', kind: 'researcher', parts: ['decompose', 'search', 'map_field', 'directions', 'novelty', 'design', 'run', 'review'] },
+  { id: 'full', title: 'Full pipeline', text: 'Known approaches and new directions in one run, ending with one combined report.', kind: 'pipeline', preset: 'full', parts: ['decompose', 'search', 'approaches', 'map_field', 'directions', 'novelty', 'design', 'run', 'review'] },
+  { id: 'custom', title: 'Build your own', text: 'Pick any stages. Priorscope adds what each one needs.', kind: 'pipeline', parts: ['decompose', 'search', 'approaches', 'map_field'] },
+]
+
+function planProblem(parts: string[], needs: Record<string, string[]>): string {
+  const w = new Set(parts)
+  if (w.size < 2) return 'Pick at least two stages.'
+  if (w.has('baseline') && w.has('design')) return 'Pick one experiment source: a baseline of a known approach, or a design from a new direction.'
+  if (w.has('run') && !w.has('baseline') && !w.has('design')) return 'Running code needs a notebook: add the baseline or the experiment design stage.'
+  for (const x of parts) for (const n of needs[x] || []) if (!w.has(n)) return `“${SHORT[x]}” needs “${SHORT[n]}”.`
+  return ''
+}
+
 function Runs({ pid }: { pid: string }) {
   const { data, error, loading } = useLoad(() => get(`/api/projects/${pid}/runs`), [pid])
-  const [kind, setKind] = useState('solver'), [topic, setTopic] = useState('')
+  const { data: opts } = useLoad(() => get('/api/pipeline-options'), [])
+  const [plan, setPlan] = useState('solver'), [topic, setTopic] = useState('')
+  const [custom, setCustom] = useState<string[]>(PLANS[3].parts!)
   const a = useAction(), nav = useNavigate()
+  const needs: Record<string, string[]> = Object.fromEntries((opts?.stages || []).map((x: any) => [x.name, x.needs]))
+  const order: string[] = (opts?.stages || []).map((x: any) => x.name)
+  const cur = PLANS.find((x) => x.id === plan)!
+  const parts = plan === 'custom' ? order.filter((x) => custom.includes(x)) : cur.parts!
+  const problem = plan === 'custom' && opts ? planProblem(parts, needs) : ''
+  function toggle(name: string) {
+    setCustom((c) => {
+      const on = c.includes(name)
+      let n = on ? c.filter((x) => x !== name) : [...c, name]
+      if (!on) {                                   // adding a stage also adds what it needs, one level at a time
+        const add = (x: string) => (needs[x] || []).forEach((d) => { if (!n.includes(d)) { n = [...n, d]; add(d) } })
+        add(name)
+        if (name === 'baseline') n = n.filter((x) => x !== 'design')
+        if (name === 'design') n = n.filter((x) => x !== 'baseline')
+        if (name === 'run' && !n.includes('baseline') && !n.includes('design')) { n = [...n, 'approaches', 'baseline']; add('approaches') }
+      } else {                                     // removing a stage removes whatever depended on it
+        const drop = (x: string) => order.forEach((y) => { if (n.includes(y) && (needs[y] || []).includes(x)) { n = n.filter((z) => z !== y); drop(y) } })
+        drop(name)
+      }
+      n = [...new Set(n)]
+      if (!n.includes('baseline') && !n.includes('design')) n = n.filter((z) => z !== 'run')   // nothing left to run
+      if (!n.includes('run')) n = n.filter((z) => z !== 'review')
+      return n
+    })
+  }
   return (
     <div className="two">
       <section className="card" aria-labelledby="nr">
         <h2 id="nr" style={{ marginTop: 0 }}>Start a guided run</h2>
-        <form onSubmit={(e) => { e.preventDefault(); a.run(async () => { const r = await post(`/api/projects/${pid}/runs`, { kind, topic }); nav(`/p/${pid}/run/${r.id}`) }) }}>
-          <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-            <legend style={{ fontWeight: 600 }}>Mode</legend>
-            <label className="inline"><input type="radio" name="kind" checked={kind === 'solver'} onChange={() => setKind('solver')} /> Solver: I have a problem; show the best known approaches, ranked, with baseline code</label><br />
-            <label className="inline" style={{ marginTop: '.4rem' }}><input type="radio" name="kind" checked={kind === 'researcher'} onChange={() => setKind('researcher')} /> Researcher: help me find something new</label>
+        <form onSubmit={(e) => { e.preventDefault(); a.run(async () => {
+          const body: any = cur.kind === 'pipeline' ? { kind: 'pipeline', topic, ...(cur.preset ? { preset: cur.preset } : { parts }) } : { kind: cur.kind, topic }
+          const r = await post(`/api/projects/${pid}/runs`, body); nav(`/p/${pid}/run/${r.id}`) }) }}>
+          <fieldset className="plans">
+            <legend>What do you want to do?</legend>
+            {PLANS.map((x) => (
+              <label key={x.id} className={`plan${plan === x.id ? ' on' : ''}`}>
+                <input type="radio" name="plan" checked={plan === x.id} onChange={() => setPlan(x.id)} />
+                <span><strong>{x.title}</strong><span className="small muted">{x.text}</span></span>
+              </label>
+            ))}
           </fieldset>
-          <label htmlFor="rt">{kind === 'solver' ? 'Describe the problem' : 'Describe the field or goal'}</label>
+          <p className="small" style={{ margin: '.8rem 0 .3rem' }}><strong>Stages, in order:</strong></p>
+          <ol className="flow" aria-label="Stages in this run">
+            {parts.map((x) => <li key={x}>{SHORT[x]}</li>)}
+          </ol>
+          {plan === 'custom' && (
+            <div className="chips" role="group" aria-label="Choose stages">
+              {order.map((x) => <button type="button" key={x} className="chip" aria-pressed={custom.includes(x)} onClick={() => toggle(x)}>{SHORT[x]}</button>)}
+            </div>
+          )}
+          {problem && <Note kind="warn">{problem}</Note>}
+          <label htmlFor="rt">{plan === 'solver' ? 'Describe the problem' : 'Describe the problem, field or goal'}</label>
           <textarea id="rt" value={topic} onChange={(e) => setTopic(e.target.value)} required minLength={10} maxLength={6000} />
-          <p className="hint">Every step waits for your approval before it runs. You can edit what it found and go back one step at any time.</p>
+          <p className="hint">Every stage waits for your approval before it runs. You can edit what it found and go back one stage at any time.</p>
           <Err msg={a.error} />
-          <button className="primary" disabled={a.busy}>Start</button>
+          <button className="primary" disabled={a.busy || !!problem}>Start</button>
         </form>
       </section>
       <section aria-labelledby="yr">

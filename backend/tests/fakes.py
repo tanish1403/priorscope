@@ -126,6 +126,15 @@ class Net:
         if host == "export.arxiv.org":
             return httpx.Response(200, content=ATOM.format(abs=ABS).encode())
         if host == "api.crossref.org":
+            if "venuetopic" in str(req.url):
+                return httpx.Response(200, json={"message": {"items": [
+                    {"DOI": "10.1000/xyz", "title": ["Venuetopic Transformers & More"], "author": [{"given": "Ada", "family": "Lovelace"}],
+                     "issued": {"date-parts": [[2021]]}, "URL": "https://doi.org/10.1000/xyz", "is-referenced-by-count": 900,
+                     "abstract": "<p>venuetopic study of attention</p>",
+                     "container-title": ["Advances in Neural Information Processing Systems"]},
+                    {"DOI": "10.1000/abc", "title": ["Venuetopic Minor Study"], "author": [], "issued": {"date-parts": [[2020]]},
+                     "URL": "https://doi.org/10.1000/abc", "is-referenced-by-count": 2, "abstract": "venuetopic minor",
+                     "container-title": ["Journal of Obscure Things"]}]}})
             return httpx.Response(200, json={"message": {"items": []}})
         if host == "api.semanticscholar.org":
             m = re.fullmatch(r"/graph/v1/paper/(.+)/(references|citations)", path)

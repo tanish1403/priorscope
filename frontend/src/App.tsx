@@ -2,7 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { get, post, put, setCsrf } from './api'
 import { Badge, Err, Icon, Loading, Logo, ReticleBg, useAction, useTitle } from './ui'
+import { Palette } from './extras'
 import Desk from './pages/Desk'
+import Finder from './pages/Finder'
 import Projects from './pages/Projects'
 import Project from './pages/Project'
 import Models from './pages/Models'
@@ -21,10 +23,12 @@ function applyTheme(t?: string) {
   if (t === 'light' || t === 'dark') el.setAttribute('data-theme', t); else el.removeAttribute('data-theme')
 }
 
-function AuthScreen({ needsSetup, onDone }: { needsSetup: boolean; onDone: (m: Me) => void }) {
+function AuthScreen({ needsSetup, signupOpen, onDone }: { needsSetup: boolean; signupOpen: boolean; onDone: (m: Me) => void }) {
   const [u, setU] = useState(''), [p, setP] = useState('')
+  const [tab, setTab] = useState<'in' | 'up'>('in')
+  const creating = needsSetup || (signupOpen && tab === 'up')
   const a = useAction()
-  useTitle(needsSetup ? 'Create your account' : 'Sign in')
+  useTitle(creating ? 'Create your account' : 'Sign in')
   return (
     <div className="authwrap">
       <section className="authart" aria-label="About Priorscope">
@@ -35,18 +39,31 @@ function AuthScreen({ needsSetup, onDone }: { needsSetup: boolean; onDone: (m: M
       </section>
       <main id="main" className="authform">
         <form onSubmit={(e) => { e.preventDefault(); a.run(async () => {
-          const r = await post(needsSetup ? '/api/auth/setup' : '/api/auth/login', { username: u, password: p })
+          const r = await post(needsSetup ? '/api/auth/setup' : creating ? '/api/auth/signup' : '/api/auth/login', { username: u, password: p })
           setCsrf(r.csrf); onDone(await get('/api/auth/me').then((m) => ({ ...m, csrf: r.csrf })))
         }) }}>
-          <h2 style={{ marginTop: 0 }}>{needsSetup ? 'Create your account' : 'Sign in'}</h2>
+          {signupOpen && !needsSetup && (
+            <div className="segmented authtoggle" role="group" aria-label="Sign in or create an account">
+              <button type="button" aria-pressed={tab === 'in'} onClick={() => setTab('in')}>Sign in</button>
+              <button type="button" aria-pressed={tab === 'up'} onClick={() => setTab('up')}>Create account</button>
+            </div>
+          )}
+          <h2 style={{ marginTop: 0 }}>{creating ? 'Create your account' : 'Sign in'}</h2>
           {needsSetup && <p className="hint">This first account is the administrator. Everything you save stays on this computer.</p>}
           <label htmlFor="u">Username</label>
           <input id="u" type="text" autoComplete="username" value={u} onChange={(e) => setU(e.target.value)} required minLength={3} />
           <label htmlFor="p">Password</label>
-          <input id="p" type="password" autoComplete={needsSetup ? 'new-password' : 'current-password'} value={p} onChange={(e) => setP(e.target.value)} required />
-          {needsSetup && <p className="hint">At least 10 characters.</p>}
+          <input id="p" type="password" autoComplete={creating ? 'new-password' : 'current-password'} value={p} onChange={(e) => setP(e.target.value)} required />
+          {creating && <p className="hint">At least 10 characters.</p>}
           <Err msg={a.error} />
-          <div className="row" style={{ marginTop: '1rem' }}><button className="primary" disabled={a.busy}>{needsSetup ? 'Create account' : 'Sign in'}</button></div>
+          <div className="row" style={{ marginTop: '1rem' }}><button className="primary" disabled={a.busy}>{creating ? 'Create account' : 'Sign in'}</button></div>
+          {!creating && (
+            <details className="nohave">
+              <summary>No account, or forgot your password?</summary>
+              <p>This computer already has an account, so the first-run sign-up is closed. Accounts are added by the administrator under <strong>Settings, Add a user</strong>.</p>
+              <p>Locked out? In a terminal on this computer run <code>priorscope list-users</code> to see the accounts, then <code>priorscope reset-password</code> to set a new password. To let people create their own accounts, start with <code>priorscope serve --open-signup</code>.</p>
+            </details>
+          )}
         </form>
       </main>
     </div>
@@ -69,6 +86,7 @@ function ThemeSwitch({ theme, onChange }: { theme: string; onChange: (t: string)
 
 const NAV = [
   { to: '/', label: 'Desk', icon: 'desk', end: true }, { to: '/projects', label: 'Projects', icon: 'projects' },
+  { to: '/finder', label: 'Find papers', icon: 'finder' },
   { to: '/models', label: 'Models', icon: 'models' }, { to: '/sources', label: 'Sources', icon: 'sources' },
   { to: '/settings', label: 'Settings', icon: 'settings' }, { to: '/health', label: 'Health', icon: 'health' },
 ]
@@ -92,12 +110,22 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     window.scrollTo(0, 0); mainRef.current?.focus({ preventScroll: true })
   }, [pathname])
 
+  // Ctrl K (Cmd K) opens search and commands from anywhere.
+  const [pal, setPal] = useState(false)
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPal((v) => !v) } }
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [])
+
   return (
     <AppCtx.Provider value={{ me, settings, refreshSettings, logout: onLogout }}>
       <a className="skip" href="#main">Skip to content</a>
       <div className="shell">
         <header className="rail">
           <Link to="/" className="brand"><Logo /> Priorscope</Link>
+          <button type="button" className="searchbtn" onClick={() => setPal(true)} aria-label="Search and commands (Control K)">
+            <Icon name="search" /><span>Search</span><kbd className="kbdhint">Ctrl K</kbd></button>
           <nav className="navlist" aria-label="Main">
             {NAV.map((n) => <NavLink key={n.to} className="nav" to={n.to} end={n.end}><Icon name={n.icon} /><span>{n.label}</span></NavLink>)}
           </nav>
@@ -119,6 +147,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           <Routes>
             <Route path="/" element={<Desk />} />
             <Route path="/projects" element={<Projects />} />
+            <Route path="/finder" element={<Finder />} />
             <Route path="/p/:pid/*" element={<Project />} />
             <Route path="/models" element={<Models />} />
             <Route path="/sources" element={<Sources />} />
@@ -129,19 +158,21 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
           </Routes>
         </main>
       </div>
+      <Palette open={pal} onClose={() => setPal(false)} refreshSettings={refreshSettings} />
     </AppCtx.Provider>
   )
 }
 
 export default function App() {
   const [state, setState] = useState<'loading' | 'setup' | 'login' | 'in'>('loading')
+  const [signupOpen, setSignupOpen] = useState(false)
   const [me, setMe] = useState<Me | null>(null)
   const nav = useNavigate()
   const boot = useCallback(async () => {
     try {
       const m = await get('/api/auth/me'); setCsrf(m.csrf); setMe(m); setState('in')
     } catch {
-      try { setState((await get('/api/auth/status')).needs_setup ? 'setup' : 'login') } catch { setState('login') }
+      try { const st = await get('/api/auth/status'); setSignupOpen(!!st.signup_open); setState(st.needs_setup ? 'setup' : 'login') } catch { setState('login') }
     }
   }, [])
   useEffect(() => { boot() }, [boot])
@@ -152,7 +183,7 @@ export default function App() {
   }, [])
   if (state === 'loading') return <main id="main" style={{ padding: '3rem' }}><Loading /></main>
   if (state === 'setup' || state === 'login')
-    return <AuthScreen needsSetup={state === 'setup'} onDone={(m) => { setMe(m); setState('in'); nav('/') }} />
+    return <AuthScreen needsSetup={state === 'setup'} signupOpen={signupOpen} onDone={(m) => { setMe(m); setState('in'); nav('/') }} />
   return <Shell me={me!} onLogout={async () => { try { await post('/api/auth/logout') } catch {} setMe(null); setState('login'); nav('/') }} />
 }
 export { put }

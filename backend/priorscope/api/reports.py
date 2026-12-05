@@ -13,7 +13,8 @@ from ..pipeline import diffing, novelty, prompts
 from ..pipeline.novelty import expansion_line
 from ..sources.base import TERMS
 from .deps import DB, Auth, Proj, audit
-from .pdfexport import report_pdf
+from .library import format_response
+from .pdfexport import report_html, report_pdf
 from .projects import _idea_in, _ver_in
 from .services import build_sources, default_profile, get_judge_and_embedder, is_local_url
 
@@ -250,18 +251,10 @@ def export_report(rid: int, format: str, p: Proj, ctx: Auth, db: DB):
     if r.status != "done":
         raise HTTPException(409, "The report is not finished.")
     res = r.result
-    if format == "bibtex":
-        out = []
-        for x in res["papers"]:
-            if x["weight"] <= 0:
-                continue
-            f = {"title": "{" + x["title"] + "}", "author": " and ".join(x["authors"]) or "Unknown",
-                 "year": str(x["year"] or ""), "url": x["url"]}
-            out.append("@misc{" + _bib_key(x) + ",\n" + ",\n".join(f"  {k} = {{{v}}}" if k != "title" else f"  {k} = {v}"
-                                                                 for k, v in f.items() if v) + "\n}")
-        audit(db, ctx.user.id, "report_exported", f"{rid} bibtex")
-        return PlainTextResponse("\n\n".join(out) + "\n", headers={
-            "Content-Disposition": f'attachment; filename="report-{rid}.bib"'})
+    if format in ("bibtex", "ris", "csl", "text"):
+        keys = [x["key"] for x in res["papers"] if x["weight"] > 0] or [x["key"] for x in res["papers"][:10]]
+        audit(db, ctx.user.id, "report_exported", f"{rid} {format}")
+        return format_response(db, keys, format, f"report-{rid}-references")
     if format == "md":
         c = res["confidence"]
         lines = [f"# Novelty report {rid}", "", f"**{res['statement']}**", "",
@@ -313,4 +306,8 @@ def export_report(rid: int, format: str, p: Proj, ctx: Auth, db: DB):
         audit(db, ctx.user.id, "report_exported", f"{rid} pdf")
         return Response(report_pdf(rid, res, r.repro or {}), media_type="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="report-{rid}.pdf"'})
-    raise HTTPException(422, "format must be md, bibtex or pdf.")
+    if format == "html":
+        audit(db, ctx.user.id, "report_exported", f"{rid} html")
+        return Response(report_html(rid, res, r.repro or {}), media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="report-{rid}.html"'})
+    raise HTTPException(422, "format must be md, bibtex, ris, csl, text, pdf or html.")

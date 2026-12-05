@@ -4,6 +4,9 @@ Run `make doctor` (Windows: `.\tasks.cmd doctor`) first; it prints a fix for eac
 
 | Symptom | Cause and fix |
 |---|---|
+| A check shows "failed" and the window printed `UnicodeEncodeError: ... surrogates not allowed` | Fixed in 0.1.5. Run `.\install.cmd` again to update, start `priorscope serve`, open the failed report and press **Retry** (papers already judged are kept). |
+| The page only offers Sign in, there is no Create account | Normal: the sign-up form exists only until the first account is made, and this computer already has one (`priorscope list-users` shows which). Sign in with it. Forgot the password: `priorscope reset-password`. More people: the administrator adds them in Settings, or start with `priorscope serve --open-signup` so they can create their own. |
+| "Unknown" account after reinstalling | Your data is in your user folder, not the project folder, so it survives reinstalling. `priorscope doctor` prints the exact folder. |
 | `priorscope` is not recognised right after installing | Close the window and open a NEW one: the installer added the command to your PATH, and open windows do not see that. Still missing: run `uv tool update-shell`, then open a new window. |
 | The page is blank | Reload with Ctrl+F5. Run `priorscope doctor`: the "Web interface" lines say whether the interface is built and whether Windows serves `.js` files correctly (0.1.4 fixes that itself). If the interface is not built, install Node.js and run `install.cmd` again. |
 | Windows: "tasks.ps1 is not digitally signed" or "running scripts is disabled" | Do not run `.ps1` files directly. Use `install.cmd`, `tasks.cmd` and `start.cmd`, which bypass the check for that run. Also Unblock the zip before extracting (see SETUP.md) |

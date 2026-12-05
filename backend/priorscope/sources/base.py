@@ -64,6 +64,7 @@ class PaperRec:
     url: str = ""
     pdf_url: str = ""
     citations: int | None = None
+    venue: str = ""
 
     def key(self) -> str:
         if self.doi:

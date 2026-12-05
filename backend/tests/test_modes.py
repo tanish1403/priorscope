@@ -209,3 +209,61 @@ def test_run_routes_are_per_user(alice, bob):
     rid = alice.req("POST", f"/api/projects/{pid}/runs", json={"kind": "solver", "topic": "A long enough problem statement."}).json()["id"]
     assert bob.req("GET", f"/api/projects/{pid}/runs/{rid}").status_code == 404
     assert bob.req("POST", f"/api/projects/{pid}/runs/{rid}/advance", json={}).status_code == 404
+
+
+# ---------------------------------------------------------------- chained pipelines
+def test_pipeline_plan_rules(app):
+    from priorscope.modes import engine
+    full = engine.validate_plan(engine.PRESETS["full"])
+    assert full[0] == "decompose" and full[-1] == "review"
+    assert engine.validate_plan(["review", "run", "design", "novelty", "directions", "map_field", "search", "decompose"])[0] == "decompose"
+    for bad, why in [(["decompose"], "at least two"), (["decompose", "search", "run"], "notebook"),
+                     (["decompose", "approaches"], "needs"), (["decompose", "search", "approaches", "baseline", "map_field", "directions", "novelty", "design"], "one experiment"),
+                     (["search", "approaches"], "needs"), (["decompose", "nonsense"], "Unknown")]:
+        with pytest.raises(ValueError) as e:
+            engine.validate_plan(bad)
+        assert why in str(e.value), (bad, e.value)
+
+
+def test_pipeline_run_chains_both_modes_with_gates(alice, net):
+    pid = alice.req("POST", "/api/projects", json={"name": "P"}).json()["id"]
+    topic = "Estimate depth from radar and a camera."
+    bad = alice.req("POST", f"/api/projects/{pid}/runs", json={"kind": "pipeline", "topic": topic, "parts": ["decompose", "run"]})
+    assert bad.status_code == 422
+    run = alice.req("POST", f"/api/projects/{pid}/runs", json={"kind": "pipeline", "topic": topic,
+                                                              "parts": ["decompose", "search", "approaches", "map_field"]}).json()
+    rid = run["id"]
+    assert [s["name"] for s in run["steps"]] == ["decompose", "search", "approaches", "map_field"]
+    assert not net.calls                                   # approval gate still applies
+    for _ in range(4):
+        advance(alice, pid, rid)
+        r = wait_step(alice, pid, rid)
+    assert r["status"] == "done" and "approaches" in r["state"] and "map_field" in r["state"]
+    md = alice.req("GET", f"/api/projects/{pid}/runs/{rid}/export")
+    assert md.status_code == 200 and "not proof of novelty" in md.text and "Field map" in md.text and "Known approaches" in md.text
+    opts = alice.req("GET", "/api/pipeline-options").json()
+    assert opts["presets"]["full"] and any(s["name"] == "novelty" for s in opts["stages"])
+    # going back inside a pipeline works as for the other kinds
+    b = alice.req("POST", f"/api/projects/{pid}/runs/{rid}/back")
+    assert b.status_code == 200 and b.json()["step"] == "map_field"
+
+
+def test_full_pipeline_preset_runs_every_stage_in_order(alice, net):
+    """The merged Solver + Researcher run: known approaches AND new directions, novelty-checked, in one run."""
+    pid = alice.req("POST", "/api/projects", json={"name": "P"}).json()["id"]
+    run = alice.req("POST", f"/api/projects/{pid}/runs", json={"kind": "pipeline", "preset": "full",
+                                                              "topic": "Estimate depth from radar and a camera."}).json()
+    rid = run["id"]
+    names = [s["name"] for s in run["steps"]]
+    assert names == ["decompose", "search", "approaches", "map_field", "directions", "novelty", "design", "run", "review"]
+    for _ in range(5):                                    # decompose, search, approaches, map_field, directions
+        advance(alice, pid, rid)
+        r = wait_step(alice, pid, rid)
+    assert r["step"] == "novelty" and r["state"]["approaches"] and r["state"]["directions"]["directions"]
+    advance(alice, pid, rid)                              # novelty
+    r = wait_step(alice, pid, rid)
+    assert r["step"] == "design" and r["state"]["novelty"]["items"]
+    md = alice.req("GET", f"/api/projects/{pid}/runs/{rid}/export").text
+    assert "Known approaches" in md and "Candidate directions" in md and "Novelty checks" in md
+    bib = alice.req("GET", f"/api/projects/{pid}/runs/{rid}/export", params={"format": "bibtex"})
+    assert bib.status_code == 200 and "@" in bib.text

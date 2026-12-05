@@ -4,6 +4,7 @@ Order of precedence: environment variables beginning `PRIORSCOPE_` > `data/.env`
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PRIORSCOPE_OPEN_SIGNUP` | `0` | `1` lets anyone who can reach the app create a normal (never admin) account on the sign-in page. Same as `priorscope serve --open-signup`. Leave off unless you trust everyone who can open the page. |
 | `PRIORSCOPE_DATA` | your user folder (Windows `%LOCALAPPDATA%\Priorscope`, macOS `~/Library/Application Support/Priorscope`, Linux `~/.local/share/priorscope`); an existing `./data` from an older install is still used | Data folder (database, `.env`, sandbox runtime) |
 | `PRIORSCOPE_HOST` | `127.0.0.1` | Bind address. Changing it exposes the app; not recommended |
 | `PRIORSCOPE_PORT` | `8765` | Port |

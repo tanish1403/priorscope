@@ -135,13 +135,33 @@ def main():
                 page.get_by_role("button", name="C1 · Method").click() if page.get_by_role("button", name="C1 · Method").count() else None
                 audit(page, "report"); shot("report")
 
+                print("3a. map view, who to cite, more export formats")
+                page.get_by_role("button", name="Map", exact=True).click()
+                expect(page.get_by_role("heading", name="Map of claims and closest papers")).to_be_visible()
+                page.locator(".emap").scroll_into_view_if_needed()
+                audit(page, "report-map"); shots and page.locator(".emap").screenshot(path=str(shots / "map.png"))
+                page.get_by_role("button", name=re.compile("^Paper 1:")).click()
+                page.get_by_role("button", name="Matrix", exact=True).click()
+                expect(page.get_by_role("heading", name="Who to cite")).to_be_visible()
+                expect(page.get_by_role("link", name=re.compile("Download .bib"))).to_be_visible()
+                page.get_by_text("More formats").click()
+                href = page.get_by_role("link", name=re.compile("Shareable web page")).get_attribute("href")
+                html = page.request.get(base + href)
+                if html.status != 200 or b"not proof of novelty" not in html.body():
+                    failures.append("HTML export failed")
+                page.keyboard.press("Escape")
+                bib = page.request.get(base + page.get_by_role("link", name=re.compile("Download .bib")).get_attribute("href"))
+                if bib.status != 200 or b"@" not in bib.body():
+                    failures.append("BibTeX download failed")
+                audit(page, "report-cite")
+
                 print("3b. PDF link, version compare, re-check that reuses judgements")
                 expect(page.get_by_role("link", name="Export PDF")).to_be_visible()
                 href = page.get_by_role("link", name="Export PDF").get_attribute("href")
                 pdf = page.request.get(base + href)
                 if pdf.status != 200 or not pdf.body().startswith(b"%PDF-"):
                     failures.append(f"PDF export did not return a PDF (status {pdf.status})")
-                page.get_by_role("navigation", name="Breadcrumb").get_by_role("link", name="Radar guided depth").click()
+                page.get_by_role("link", name="Back to idea").click()
                 page.get_by_role("textbox", name="Idea text").fill("Estimate dense depth from a camera image guided by sparse radar returns, in heavy rain and fog at night.")
                 page.get_by_role("button", name="Save as new version").click()
                 expect(page.get_by_role("heading", name="Compare versions")).to_be_visible()
@@ -188,6 +208,52 @@ def main():
                 expect(page.get_by_text("Verified in the abstract of").first).to_be_visible()
                 audit(page, "run"); shot("run")
 
+                print("4a. merge ideas")
+                page.get_by_role("link", name="Ideas", exact=True).first.click()
+                page.get_by_label("Short title").fill("Second idea")
+                page.get_by_label("Describe the idea").fill("Use event cameras with radar to estimate depth in the dark.")
+                page.get_by_role("button", name="Save idea").click()
+                page.get_by_role("link", name="Ideas", exact=True).first.click()
+                page.get_by_text("Tick two or more ideas").wait_for()
+                for cb in page.locator("input[type=checkbox]").all()[:2]:
+                    cb.check()
+                page.get_by_role("button", name="Merge ideas").click()
+                expect(page.get_by_text("Open the merged idea")).to_be_visible()
+                audit(page, "merge"); shot("merge")
+
+                print("4b. build-your-own pipeline")
+                page.go_back() if False else None
+                page.get_by_role("link", name="Runs", exact=True).first.click()
+                page.get_by_text("Build your own").click()
+                page.get_by_role("button", name="Run in sandbox").click()          # needs a notebook: planner adds what it needs
+                expect(page.locator("ol.flow li", has_text="Baseline notebook")).to_be_visible()
+                page.get_by_role("button", name="Rank known approaches").click()   # removing a stage removes dependants
+                expect(page.locator("ol.flow li", has_text="Baseline notebook")).to_have_count(0)
+                audit(page, "planner"); shot("planner")
+                page.get_by_text("Full pipeline").click()
+                page.get_by_label("Describe the problem, field or goal").fill("Estimate depth from radar and a camera in bad weather.")
+                page.get_by_role("button", name="Start", exact=True).click()
+                expect(page.get_by_text("Next step: Break the problem")).to_be_visible()
+                expect(page.get_by_role("link", name="Export run as Markdown")).to_have_count(0)
+
+                print("4c. paper finder")
+                page.goto(base + "/finder")
+                page.get_by_label("Topic").fill("radar guided depth estimation")
+                page.get_by_role("button", name="Find papers").click()
+                expect(page.get_by_text("Radar Guided Depth").first).to_be_visible(timeout=60000)
+                expect(page.get_by_text("not an official ranking").first).to_be_visible()
+                page.get_by_role("button", name="Select shown").click()
+                expect(page.get_by_role("link", name="Download .bib")).to_be_visible()
+                audit(page, "finder"); shot("finder")
+
+                print("4d. command palette")
+                page.keyboard.press("Control+k")
+                expect(page.get_by_role("dialog", name="Command palette")).to_be_visible()
+                page.get_by_role("combobox", name="Search commands").fill("health")
+                audit(page, "palette"); shot("palette")
+                page.keyboard.press("Enter")
+                expect(page.get_by_role("heading", name="Health check", exact=True)).to_be_visible()
+
                 print("5. other pages")
                 for path, heading in [("/sources", "Paper sources"), ("/settings", "Settings"), ("/health", "Health check")]:
                     page.goto(base + path)
@@ -219,6 +285,10 @@ def main():
                 page.set_viewport_size({"width": 1280, "height": 900})
                 page.get_by_role("button", name="Sign out").click()
                 expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+                expect(page.get_by_role("button", name="Create account")).to_have_count(0)      # closed after the first account
+                page.get_by_text("No account, or forgot your password?").click()
+                expect(page.get_by_text("priorscope reset-password")).to_be_visible()
+                audit(page, "signin-help"); shot("signin")
                 page.get_by_label("Username").fill("alice")
                 page.get_by_label("Password").fill("wrong-password-1")
                 page.get_by_role("button", name="Sign in").click()

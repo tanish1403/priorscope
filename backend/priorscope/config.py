@@ -30,6 +30,7 @@ class Settings:
     contact_email: str = ""  # polite-pool identification for paper APIs (optional)
     allow_private_provider_urls: bool = True  # single-user default
     multi_user: bool = False
+    open_signup: bool = False   # let anyone who can reach the app create a (non-admin) account
     db_path: Path = field(init=False)
 
     def __post_init__(self) -> None:
@@ -77,5 +78,6 @@ def load_settings(data_dir: str | os.PathLike | None = None) -> Settings:
         offline=env.get("PRIORSCOPE_OFFLINE", "0") == "1",
         contact_email=env.get("PRIORSCOPE_CONTACT_EMAIL", ""),
         multi_user=multi,
+        open_signup=env.get("PRIORSCOPE_OPEN_SIGNUP", "0") == "1",
         allow_private_provider_urls=env.get("PRIORSCOPE_ALLOW_PRIVATE_URLS", "0" if multi else "1") == "1",
     )

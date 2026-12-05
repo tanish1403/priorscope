@@ -122,3 +122,25 @@ def test_assets_get_correct_types_even_if_the_os_says_otherwise(app, tmp_path, m
     finally:
         mimetypes.add_type("text/javascript", ".js")
         mimetypes.add_type("text/css", ".css")
+
+
+def test_signup_is_closed_by_default_and_opt_in(tmp_path):
+    closed = create_app(Settings(data_dir=tmp_path / "a", secret_key="k"))
+    c = mk(closed)
+    signup(c)                                                              # first account via setup
+    assert c.get("/api/auth/status").json() == {"needs_setup": False, "signup_open": False}
+    r = mk(closed).post("/api/auth/signup", json={"username": "bob", "password": "another-long-pass"})
+    assert r.status_code == 403 and "Sign-up is turned off" in r.json()["detail"]
+    opened = create_app(Settings(data_dir=tmp_path / "b", secret_key="k", open_signup=True))
+    c = mk(opened)
+    assert c.get("/api/auth/status").json()["signup_open"] is False        # never open while there is no admin yet
+    signup(c)
+    assert mk(opened).get("/api/auth/status").json()["signup_open"] is True
+    d = mk(opened)
+    r = d.post("/api/auth/signup", json={"username": "bob", "password": "another-long-pass"})
+    assert r.status_code == 200 and r.json()["is_admin"] is False
+    assert d.get("/api/auth/me").json()["username"] == "bob"
+    assert mk(opened).post("/api/auth/signup", json={"username": "bob", "password": "another-long-pass"}).status_code == 409
+    assert mk(opened).post("/api/auth/signup", json={"username": "eve", "password": "short"}).status_code == 422
+    assert d.post("/api/auth/users", json={"username": "x" * 5, "password": "another-long-pass"},
+                  headers=H(d.get("/api/auth/me").json()["csrf"])).status_code == 403   # signed-up users are not admins

@@ -195,6 +195,78 @@ def create_idea(b: IdeaIn, p: Proj, db: DB):
     return {"id": i.id, "title": i.title, "version": _vout(v)}
 
 
+class MergeIn(BaseModel):
+    idea_ids: list[int] = Field(min_length=2, max_length=6)
+    title: str | None = Field(default=None, max_length=300)
+    style: str = Field(default="join", pattern="^(join|model)$")
+
+
+_MERGE_SYSTEM = ("You merge several research ideas into ONE coherent description of a single study. Use ONLY what the ideas "
+                 "say: do not add methods, datasets, results or claims that are not in them, and do not invent citations. "
+                 "Resolve overlaps, keep every distinct element, write 3 to 8 plain sentences.")
+_MERGE_SCHEMA = {"type": "object", "required": ["text"], "additionalProperties": False,
+                 "properties": {"text": {"type": "string", "minLength": 20, "maxLength": 4000}}}
+
+
+def _latest(db, i: Idea) -> IdeaVersion:
+    return db.scalars(select(IdeaVersion).where(IdeaVersion.idea_id == i.id).order_by(IdeaVersion.version.desc())).first()
+
+
+@router.post("/{pid}/ideas/merge")
+def merge_ideas(b: MergeIn, request: Request, p: Proj, ctx: Auth, db: DB):
+    """Combine two to six ideas of this project into a new idea. Overlap is computed by code; a model may only reword."""
+    from itertools import combinations
+    from ..pipeline.ranking import tokens
+    ids = list(dict.fromkeys(b.idea_ids))
+    if len(ids) < 2:
+        raise HTTPException(422, "Pick at least two different ideas.")
+    ideas = [_idea_in(db, p, i) for i in ids]
+    vers = [_latest(db, i) for i in ideas]
+    sets = [set(tokens(v.text)) for v in vers]
+    overlaps = [{"a": ideas[x].title, "b": ideas[y].title,
+                 "shared_terms": round(len(sets[x] & sets[y]) / max(1, len(sets[x] | sets[y])), 3)}
+                for x, y in combinations(range(len(ideas)), 2)]
+    # claims: union without duplicates, taken round-robin so every idea is represented, capped at the 8 a version allows
+    seen: set[str] = set()
+    queues = [[c for c in (v.claims or [])] for v in vers]
+    claims: list[dict] = []
+    while any(queues) and len(claims) < 8:
+        for q in queues:
+            while q:
+                c = q.pop(0)
+                k = " ".join(sorted(tokens(c["text"])))
+                if k not in seen:
+                    seen.add(k)
+                    claims.append({"id": f"C{len(claims) + 1}", "kind": c["kind"], "text": c["text"]})
+                    break
+            if len(claims) >= 8:
+                break
+    joined = "\n\n".join(f"{i.title}: {v.text.strip()}" for i, v in zip(ideas, vers))
+    text, model_written = joined, False
+    if b.style == "model":
+        try:
+            judge, _, _ = get_judge_and_embedder(db, request.app.state.settings, request.app.state.runtime,
+                                                 ctx.user, request.app.state.transport)
+            from ..llm.base import complete_json
+            data, _ = complete_json(judge, _MERGE_SYSTEM, "IDEAS:\n\n" + joined, _MERGE_SCHEMA)
+            text, model_written = data["text"].strip(), True
+        except (HTTPException, ProviderError, KeyError):
+            pass                                          # no model or it failed: the plain join is still a valid merge
+    title = (b.title or " + ".join(i.title for i in ideas))[:300]
+    new = Idea(project_id=p.id, title=title)
+    db.add(new)
+    db.flush()
+    v = IdeaVersion(idea_id=new.id, version=1, text=text[:20000], claims=claims)
+    db.add(v)
+    p.updated_at = now()
+    audit(db, ctx.user.id, "ideas_merged", f"{ids} -> {new.id}")
+    db.commit()
+    return {"id": new.id, "title": new.title, "version": _vout(v), "merged_from": [i.title for i in ideas], "overlaps": overlaps,
+            "model_written": model_written, "claims_kept": len(claims),
+            "note": ("A model reworded the merged text: read it and edit it before you check." if model_written else
+                     "The ideas were joined as written. Edit the text, then check it.")}
+
+
 @router.get("/{pid}/ideas/{iid}")
 def get_idea(iid: int, p: Proj, db: DB):
     i = _idea_in(db, p, iid)

@@ -24,9 +24,9 @@ def _issue(resp: Response, db, user_id: int, request: Request) -> str:
 
 
 @router.get("/status")
-def status(db: DB):
+def status(request: Request, db: DB):
     n = db.scalar(select(func.count()).select_from(User)) or 0
-    return {"needs_setup": n == 0}
+    return {"needs_setup": n == 0, "signup_open": bool(n and request.app.state.settings.open_signup)}
 
 
 @router.post("/setup")
@@ -43,6 +43,28 @@ def setup(c: Creds, request: Request, resp: Response, db: DB):
     audit(db, u.id, "setup", "first admin created")
     csrf = _issue(resp, db, u.id, request)
     return {"id": u.id, "username": u.username, "is_admin": True, "csrf": csrf}
+
+
+@router.post("/signup")
+def signup(c: Creds, request: Request, resp: Response, db: DB):
+    """Self-service account, only when the person running Priorscope turned it on (PRIORSCOPE_OPEN_SIGNUP=1).
+    Always a normal user, never an administrator, and it sees only its own projects."""
+    if not request.app.state.settings.open_signup:
+        raise HTTPException(403, "Sign-up is turned off. Ask the administrator to add you in Settings.")
+    origin = request.headers.get("origin")
+    if origin and origin.split("://", 1)[-1] != request.headers.get("host", ""):
+        raise HTTPException(403, "Cross-origin sign-up refused.")
+    err = security.check_password_policy(c.password)
+    if err:
+        raise HTTPException(422, err)
+    if db.scalar(select(User).where(User.username == c.username)):
+        raise HTTPException(409, "That username is taken.")
+    u = User(username=c.username, password_hash=security.hash_password(c.password), is_admin=False)
+    db.add(u)
+    db.commit()
+    audit(db, u.id, "signup", "self-service account")
+    csrf = _issue(resp, db, u.id, request)
+    return {"id": u.id, "username": u.username, "is_admin": False, "csrf": csrf}
 
 
 @router.post("/login")

@@ -81,3 +81,19 @@ def test_hardware_snapshot_has_gpu_label(tmp_path):
     from priorscope import hardware
     snap = hardware.snapshot(tmp_path)
     assert isinstance(snap["gpu"], str) and "guidance" in snap
+
+
+def test_reset_password_and_list_users(tmp_path, capsys):
+    assert run(tmp_path, "create-admin", "--username", "me", "--password", "correct-horse-1") == 2     # too short to sign in with
+    assert run(tmp_path, "create-admin", "--username", "mary", "--password", "correct-horse-1") == 0
+    assert run(tmp_path, "list-users") == 0 and "mary  (administrator)" in capsys.readouterr().out
+    assert run(tmp_path, "reset-password", "--username", "mary", "--password", "short") == 2          # policy applies
+    assert run(tmp_path, "reset-password", "--username", "nobody", "--password", "a-new-long-pass") == 2
+    assert "Accounts here: mary" in capsys.readouterr().err
+    assert run(tmp_path, "reset-password", "--password", "a-new-long-pass") == 0                    # one account: no need to name it
+    from priorscope.api.app import create_app
+    from priorscope.config import Settings
+    from fastapi.testclient import TestClient
+    c = TestClient(create_app(Settings(data_dir=tmp_path, secret_key="k")), base_url="http://127.0.0.1")
+    assert c.post("/api/auth/login", json={"username": "mary", "password": "correct-horse-1"}).status_code == 401
+    assert c.post("/api/auth/login", json={"username": "mary", "password": "a-new-long-pass"}).status_code == 200

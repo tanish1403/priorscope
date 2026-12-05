@@ -11,6 +11,7 @@ from typing import Callable
 
 from sqlalchemy.orm import sessionmaker
 
+from .. import venues
 from ..db import Notebook, Paper, Run, now
 from ..llm.base import ProviderError, complete_json
 from ..pipeline import ranking, verifier
@@ -23,6 +24,43 @@ STEPS = {
     "solver": ["decompose", "search", "approaches", "baseline", "run", "review"],
     "researcher": ["decompose", "search", "map_field", "directions", "novelty", "design", "run", "review"],
 }
+ORDER = ["decompose", "search", "approaches", "baseline", "map_field", "directions", "novelty", "design", "run", "review"]
+NEEDS = {"search": {"decompose"}, "approaches": {"search"}, "baseline": {"approaches"}, "map_field": {"search"},
+         "directions": {"map_field"}, "novelty": {"directions"}, "design": {"novelty"}, "review": {"run"}}
+PRESETS = {
+    "full": ["decompose", "search", "approaches", "map_field", "directions", "novelty", "design", "run", "review"],
+    "known_then_build": ["decompose", "search", "approaches", "baseline", "run", "review"],
+    "gaps_only": ["decompose", "search", "map_field", "directions", "novelty"],
+}
+
+
+def validate_plan(parts: list[str]) -> list[str]:
+    """Return the plan in canonical order, or raise ValueError saying what is missing.
+
+    Any combination is allowed as long as every stage has what it needs from an earlier stage."""
+    want = set(parts)
+    if not want <= set(ORDER):
+        raise ValueError("Unknown stage in the plan.")
+    plan = [x for x in ORDER if x in want]
+    if len(plan) < 2:
+        raise ValueError("Pick at least two stages.")
+    if "baseline" in want and "design" in want:
+        raise ValueError("Pick one experiment source: a baseline of a known approach, or a design from a new direction.")
+    if "run" in want and not want & {"baseline", "design"}:
+        raise ValueError("Running code needs a notebook: add the baseline or the experiment design stage.")
+    for x in plan:
+        miss = NEEDS.get(x, set()) - set(plan[:plan.index(x)])
+        if miss:
+            raise ValueError(f"“{LABELS[x]}” needs the stage “{LABELS[sorted(miss)[0]]}” before it.")
+    if plan[0] != "decompose":
+        raise ValueError("A pipeline starts by breaking the topic into queries.")
+    return plan
+
+
+def steps_for(kind: str, state: dict) -> list[str]:
+    return list(state["plan"]) if kind == "pipeline" else STEPS[kind]
+
+
 LABELS = {
     "decompose": "Break the problem into sub-tasks and search queries",
     "search": "Search the literature",
@@ -103,7 +141,9 @@ def step_search(env: Env, run: Run, state: dict) -> dict:
         order = sorted(range(len(usable)), key=lambda i: -sc[i])[:40]
         papers = [{"id": n, "key": usable[i].key, "title": usable[i].title, "year": usable[i].year,
                    "url": usable[i].url, "citations": usable[i].citations, "abstract": usable[i].abstract[:1500],
-                   "source": usable[i].source, "relevance": round(sc[i], 3)} for n, i in enumerate(order, 1)]
+                   "source": usable[i].source, "relevance": round(sc[i], 3),
+                   "authors": usable[i].authors[:8], "venue": usable[i].venue or "", "top_venue": venues.classify(usable[i].venue)["top"], "doi": usable[i].doi or "",
+                   "arxiv_id": usable[i].arxiv_id or ""} for n, i in enumerate(order, 1)]
     return {"papers": papers, "found": len(found), "log": log, "source_errors": status}
 
 
@@ -297,7 +337,7 @@ def execute(env: Env, run_id: int) -> None:
             run.status, run.state = "failed", {**state, "error": f"Unexpected error: {type(e).__name__}"}
             db.commit()
             return
-        steps = STEPS[run.kind]
+        steps = steps_for(run.kind, state)
         state.pop("error", None)
         state[step] = artifact
         i = steps.index(step)

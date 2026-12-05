@@ -8,7 +8,8 @@ from typing import Any
 
 from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text,
                         UniqueConstraint, create_engine, event)
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 log = logging.getLogger("priorscope.db")
 
@@ -19,6 +20,48 @@ def now() -> dt.datetime:
 
 class Base(DeclarativeBase):
     pass
+
+
+def clean_text(s: str) -> str:
+    """Make text safe to store: join valid surrogate pairs, replace a lone half with U+FFFD.
+
+    Paper sources, PDF extraction and models sometimes hand us half of a character pair (for example the first half of
+    a maths letter such as U+1D465), which SQLite and UTF-8 cannot represent and which used to crash a whole check."""
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return s.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def clean_obj(o: Any) -> Any:
+    if isinstance(o, str):
+        return clean_text(o)
+    if isinstance(o, list):
+        return [clean_obj(x) for x in o]
+    if isinstance(o, dict):
+        return {clean_text(k) if isinstance(k, str) else k: clean_obj(v) for k, v in o.items()}
+    return o
+
+
+@event.listens_for(Session, "before_flush")
+def _sanitise_before_flush(session, _ctx, _instances):  # noqa: ANN001
+    """Every string and JSON value is cleaned on its way into the database, whatever produced it."""
+    for obj in list(session.new) + list(session.dirty):
+        try:
+            attrs = sa_inspect(obj).mapper.column_attrs
+        except Exception:  # noqa: BLE001
+            continue
+        for a in attrs:
+            v = getattr(obj, a.key, None)
+            if isinstance(v, str):
+                c = clean_text(v)
+            elif isinstance(v, (list, dict)):
+                c = clean_obj(v)
+            else:
+                continue
+            if c != v:
+                setattr(obj, a.key, c)
 
 
 class User(Base):
@@ -92,7 +135,7 @@ class Paper(Base):
     url: Mapped[str] = mapped_column(Text, default="")
     pdf_url: Mapped[str] = mapped_column(Text, default="")
     citations: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    # Kept because databases made by earlier versions have it as NOT NULL: without it every new paper fails to save.
+    # Journal or conference name from the source (0.1.5). Databases made by 0.1.5 have it as NOT NULL.
     venue: Mapped[str] = mapped_column(String(300), default="")
     full_text: Mapped[str] = mapped_column(Text, default="")
     fetched_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
@@ -167,7 +210,7 @@ class Run(Base):
     __tablename__ = "runs"
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(16))  # solver|researcher
+    kind: Mapped[str] = mapped_column(String(16))  # solver|researcher|pipeline
     topic: Mapped[str] = mapped_column(Text)
     step: Mapped[str] = mapped_column(String(32), default="start")
     status: Mapped[str] = mapped_column(String(16), default="awaiting_approval")
@@ -295,4 +338,4 @@ def make_sessionmaker(engine):
 
 
 def dumps(o: Any) -> str:
-    return json.dumps(o, ensure_ascii=False, sort_keys=True)
+    return clean_text(json.dumps(o, ensure_ascii=False, sort_keys=True))

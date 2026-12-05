@@ -546,6 +546,10 @@ def run_novelty(sm: sessionmaker, report_id: int, *, judge, embedder, sources: l
         except Exception as e:  # noqa: BLE001  - record, never crash the worker thread
             log.exception("report %s crashed", report_id)
             db.rollback()
-            rep.status, rep.error, rep.finished_at = "failed", f"Unexpected error: {type(e).__name__}", now()
+            detail = f"Unexpected error: {type(e).__name__}"
+            orig = getattr(e, "orig", None)        # database errors: say which constraint, never the values
+            if orig is not None:
+                detail += f" ({str(orig).splitlines()[0][:200]})"
+            rep.status, rep.error, rep.finished_at = "failed", detail, now()
             db.commit()
             raise

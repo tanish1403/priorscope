@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import logging
 from typing import Any
 
 from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text,
                         UniqueConstraint, create_engine, event)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
+
+log = logging.getLogger("priorscope.db")
 
 
 def now() -> dt.datetime:
@@ -89,6 +92,8 @@ class Paper(Base):
     url: Mapped[str] = mapped_column(Text, default="")
     pdf_url: Mapped[str] = mapped_column(Text, default="")
     citations: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Kept because databases made by earlier versions have it as NOT NULL: without it every new paper fails to save.
+    venue: Mapped[str] = mapped_column(String(300), default="")
     full_text: Mapped[str] = mapped_column(Text, default="")
     fetched_at: Mapped[dt.datetime] = mapped_column(DateTime, default=now)
 
@@ -265,7 +270,13 @@ def ensure_columns(engine) -> list[str]:
         for table in Base.metadata.sorted_tables:
             if not insp.has_table(table.name):
                 continue
-            have = {col["name"] for col in insp.get_columns(table.name)}
+            db_cols = insp.get_columns(table.name)
+            have = {col["name"] for col in db_cols}
+            known = {col.name for col in table.columns}
+            for col in db_cols:   # left by another version: inserts fail if it is required and has no default
+                if col["name"] not in known and not col.get("nullable", True) and col.get("default") is None:
+                    log.warning("Column %s.%s in the database is required but unknown to this version; "
+                                "saving new rows in %s will fail.", table.name, col["name"], table.name)
             for col in table.columns:
                 if col.name in have or col.primary_key:
                     continue
